@@ -1,7 +1,9 @@
 #include "rules.h"
+#include "configmigration.h"
 #include "applicationidentity.h"
 #include <QCache>
 #include <QRegularExpression>
+#include <QStringTokenizer>
 
 #include <KConfigGroup>
 #include <KService>
@@ -18,7 +20,7 @@
 #include <QUuid>
 #include <algorithm>
 
-namespace Minimize2Tray {
+namespace Windows2Tray {
 
 QVariantMap windowProperties(QObject *window) {
     if (!window)
@@ -54,9 +56,10 @@ QString desktopIdentity(QString value) {
 bool protectedIdentity(const QString &value) {
     const QString id = desktopIdentity(value).toLower();
     static const QSet<QString> protectedIds{QString::fromLatin1(ScriptId),
-                                            QStringLiteral("kcm_minimize2tray"),
-                                            QStringLiteral("kwin-minimize2tray"),
-                                            QStringLiteral("minimize2tray"),
+                                            QStringLiteral("kcm_windows2tray"),
+                                            QStringLiteral("kwin-windows2tray"),
+                                            QStringLiteral("io.github.phobosk.windows2tray"),
+                                            QStringLiteral("windows2tray"),
                                             QStringLiteral("systemsettings"),
                                             QStringLiteral("systemsettings5"),
                                             QStringLiteral("systemsettings6"),
@@ -73,18 +76,18 @@ bool protectedWindow(const QVariantMap &window) {
     return protectedIdentity(window.value(QStringLiteral("desktopFile")).toString()) ||
            protectedIdentity(window.value(QStringLiteral("resourceClass")).toString()) ||
            protectedIdentity(window.value(QStringLiteral("resourceName")).toString()) ||
-           window.value(QStringLiteral("role")).toString().startsWith(QLatin1String("minimize2tray-"));
+           window.value(QStringLiteral("role")).toString().startsWith(QLatin1String("windows2tray-"));
 }
 
 QString configLockPath() {
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) +
-           QStringLiteral("/kwin-minimize2tray.lock");
+           QStringLiteral("/kwin-windows2tray.lock");
 }
 
 QVariantMap newRule() {
     return {
         {QStringLiteral("id"), QUuid::createUuid().toString(QUuid::WithoutBraces)},
-        {QStringLiteral("title"), QCoreApplication::translate("Minimize2Tray", "New rule")},
+        {QStringLiteral("title"), QCoreApplication::translate("Windows2Tray", "New rule")},
         {QStringLiteral("createdAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
         {QStringLiteral("description"), QString()},
         {QStringLiteral("enabled"), true},
@@ -108,7 +111,7 @@ QVariantMap automaticRule(const QVariantMap &window, const QVariantMap &widerRul
                           QString &error) {
     error.clear();
     if (QUuid(window.value(QStringLiteral("uuid")).toString()).isNull()) {
-        error = QCoreApplication::translate("Minimize2Tray", "The selected window is no longer available. Select it again.");
+        error = QCoreApplication::translate("Windows2Tray", "The selected window is no longer available. Select it again.");
         return {};
     }
     auto rule = newRule();
@@ -119,7 +122,7 @@ QVariantMap automaticRule(const QVariantMap &window, const QVariantMap &widerRul
         auto enabled = widerRule;
         enabled[QStringLiteral("enabled")] = true;
         if (!matchFailure(enabled, window).isEmpty()) {
-            error = QCoreApplication::translate("Minimize2Tray", "The selected window no longer matches the existing rule. Select it again.");
+            error = QCoreApplication::translate("Windows2Tray", "The selected window no longer matches the existing rule. Select it again.");
             return {};
         }
     }
@@ -165,7 +168,7 @@ QVariantMap automaticRule(const QVariantMap &window, const QVariantMap &widerRul
     if (needsTitle || overlaps()) {
         const auto caption = window.value(QStringLiteral("caption")).toString();
         if (caption.isEmpty()) {
-            error = QCoreApplication::translate("Minimize2Tray", "This window has no distinct role or title. Create or edit its rule manually.");
+            error = QCoreApplication::translate("Windows2Tray", "This window has no distinct role or title. Create or edit its rule manually.");
             return {};
         }
         match[QStringLiteral("caption")] =
@@ -181,14 +184,14 @@ QVariantMap automaticRule(const QVariantMap &window, const QVariantMap &widerRul
         return {};
     }
     if (overlaps()) {
-        error = QCoreApplication::translate("Minimize2Tray", "These windows expose identical matching properties. An automatic rule cannot safely distinguish "
+        error = QCoreApplication::translate("Windows2Tray", "These windows expose identical matching properties. An automatic rule cannot safely distinguish "
                      "the selected window.");
         return {};
     }
     // JSON treats QStringList and lists loaded from JSON arrays consistently.
     if (!widerRule.isEmpty() && QJsonObject::fromVariantMap(match) ==
                                     QJsonObject::fromVariantMap(widerRule.value(QStringLiteral("match")).toMap())) {
-        error = QCoreApplication::translate("Minimize2Tray", "The existing rule already uses these specific properties. Edit that rule instead.");
+        error = QCoreApplication::translate("Windows2Tray", "The existing rule already uses these specific properties. Edit that rule instead.");
         return {};
     }
     return rule;
@@ -231,15 +234,15 @@ bool decodeRules(const QString &json, QVariantList &rules, QString &error) {
         return false;
     };
     if (json.size() > 1024 * 1024) {
-        return invalid(QCoreApplication::translate("Minimize2Tray", "The rules exceed the 1 MiB size limit."));
+        return invalid(QCoreApplication::translate("Windows2Tray", "The rules exceed the 1 MiB size limit."));
     }
     const auto bytes = json.toUtf8();
     if (bytes.size() > 1024 * 1024)
-        return invalid(QCoreApplication::translate("Minimize2Tray", "The rules exceed the 1 MiB size limit."));
+        return invalid(QCoreApplication::translate("Windows2Tray", "The rules exceed the 1 MiB size limit."));
     QJsonParseError parseError;
     const auto doc = QJsonDocument::fromJson(bytes, &parseError);
     if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
-        return invalid(QCoreApplication::translate("Minimize2Tray", "The rules are not valid JSON: ") + parseError.errorString());
+        return invalid(QCoreApplication::translate("Windows2Tray", "The rules are not valid JSON: ") + parseError.errorString());
     }
     const auto root = doc.object();
     const auto schema = root.value(QStringLiteral("schemaVersion"));
@@ -247,12 +250,12 @@ bool decodeRules(const QString &json, QVariantList &rules, QString &error) {
         (schema != QJsonValue(1) && schema != QJsonValue(2) && schema != QJsonValue(3) && schema != QJsonValue(4) &&
          schema != QJsonValue(5) && schema != QJsonValue(6) && schema != QJsonValue(7) && schema != QJsonValue(8) && schema != QJsonValue(9)) ||
         !root.value(QStringLiteral("rules")).isArray()) {
-        return invalid(QCoreApplication::translate("Minimize2Tray", "Unsupported rule format or schema version."));
+        return invalid(QCoreApplication::translate("Windows2Tray", "Unsupported rule format or schema version."));
     }
     const int version = schema.toInt();
     const auto array = root.value(QStringLiteral("rules")).toArray();
     if (array.size() > MaxRules) {
-        return invalid(QCoreApplication::translate("Minimize2Tray", "There are too many rules (maximum 1024)."));
+        return invalid(QCoreApplication::translate("Windows2Tray", "There are too many rules (maximum 1024)."));
     }
     QSet<QString> ids;
     QVariantList result;
@@ -284,7 +287,7 @@ bool decodeRules(const QString &json, QVariantList &rules, QString &error) {
             ids.contains(normalizedId) || !validString(rule.value(QStringLiteral("title")), 256, false) ||
             !validString(rule.value(QStringLiteral("description")), 4096) ||
             !rule.value(QStringLiteral("enabled")).isBool() || !rule.value(QStringLiteral("match")).isObject()) {
-            return invalid(QCoreApplication::translate("Minimize2Tray", "A rule has missing, invalid or duplicate fields."));
+            return invalid(QCoreApplication::translate("Windows2Tray", "A rule has missing, invalid or duplicate fields."));
         }
         if (version >= 5) {
             const auto created = rule.value(QStringLiteral("createdAt"));
@@ -293,10 +296,10 @@ bool decodeRules(const QString &json, QVariantList &rules, QString &error) {
             // require a canonical UTC timestamp, so exported dates are unambiguous.
             if (!created.isNull() && (!created.isString() || !date.isValid() ||
                 created.toString().size() != 24 || date.toUTC().toString(Qt::ISODateWithMs) != created.toString()))
-                return invalid(QCoreApplication::translate("Minimize2Tray", "A rule has an invalid creation timestamp."));
+                return invalid(QCoreApplication::translate("Windows2Tray", "A rule has an invalid creation timestamp."));
         }
         if (version >= 7 && !rule.value(QStringLiteral("autoCreated")).isBool())
-            return invalid(QCoreApplication::translate("Minimize2Tray", "The automatically created flag must be a boolean setting."));
+            return invalid(QCoreApplication::translate("Windows2Tray", "The automatically created flag must be a boolean setting."));
         if (version >= 8) {
             const auto icon = rule.value(QStringLiteral("iconOverride")).toObject();
             if (!rule.value(QStringLiteral("iconOverride")).isObject() || icon.size() != 2 ||
@@ -307,7 +310,7 @@ bool decodeRules(const QString &json, QVariantList &rules, QString &error) {
                  !validIconPath(icon.value(QStringLiteral("path")).toString())) ||
                 (icon.value(QStringLiteral("enabled")).toBool() &&
                  icon.value(QStringLiteral("path")).toString().isEmpty()))
-                return invalid(QCoreApplication::translate("Minimize2Tray", "Choose a local desktop file or icon for the tray icon override."));
+                return invalid(QCoreApplication::translate("Windows2Tray", "Choose a local desktop file or icon for the tray icon override."));
         }
         ids.insert(normalizedId);
         if (schema != QJsonValue(1)) {
@@ -326,7 +329,7 @@ bool decodeRules(const QString &json, QVariantList &rules, QString &error) {
                 keys.insert(QStringLiteral("terminateOnLogout"));
             if (!behavior.isObject() || !onlyKeys(object, keys) ||
                 !object.value(QStringLiteral("startInTray")).isBool()) {
-                return invalid(QCoreApplication::translate("Minimize2Tray", "A rule has missing or invalid behavior settings."));
+                return invalid(QCoreApplication::translate("Windows2Tray", "A rule has missing or invalid behavior settings."));
             }
             if (schema != QJsonValue(2) &&
                 (!object.value(QStringLiteral("autoPin")).isBool() ||
@@ -335,29 +338,29 @@ bool decodeRules(const QString &json, QVariantList &rules, QString &error) {
                       .contains(object.value(QStringLiteral("minimizeToTray")).toString()) ||
                  (object.value(QStringLiteral("autoPin")).toBool() &&
                   object.value(QStringLiteral("startInTray")).toBool()))) {
-                return invalid(QCoreApplication::translate("Minimize2Tray", "A rule has invalid action settings or conflicting startup actions."));
+                return invalid(QCoreApplication::translate("Windows2Tray", "A rule has invalid action settings or conflicting startup actions."));
             }
             if (version >= 9 && !object.value(QStringLiteral("skipNativeTray")).isBool())
-                return invalid(QCoreApplication::translate("Minimize2Tray", "Native tray conflict handling must be a boolean setting."));
+                return invalid(QCoreApplication::translate("Windows2Tray", "Native tray conflict handling must be a boolean setting."));
             if (version >= 8 && (!object.value(QStringLiteral("inheritStartup")).isBool() ||
                                  (object.value(QStringLiteral("inheritStartup")).toBool() &&
                                   (object.value(QStringLiteral("autoPin")).toBool() ||
                                    object.value(QStringLiteral("startInTray")).toBool()))))
-                return invalid(QCoreApplication::translate("Minimize2Tray", "The global startup choice conflicts with an explicit startup action."));
+                return invalid(QCoreApplication::translate("Windows2Tray", "The global startup choice conflicts with an explicit startup action."));
             if (version >= 4 && (!object.value(QStringLiteral("startupProtection")).isBool() ||
                                  (object.value(QStringLiteral("startupProtection")).toBool() &&
                                   !object.value(QStringLiteral("startInTray")).toBool() &&
                                   !object.value(QStringLiteral("inheritStartup")).toBool()))) {
-                return invalid(QCoreApplication::translate("Minimize2Tray", "Startup protection requires Start in tray and a boolean setting."));
+                return invalid(QCoreApplication::translate("Windows2Tray", "Startup protection requires Start in tray and a boolean setting."));
             }
         }
         const auto match = rule.value(QStringLiteral("match")).toObject();
         if (version < 8 && match.contains(QStringLiteral("resourceClassComplete")))
-            return invalid(QCoreApplication::translate("Minimize2Tray", "Whole window class requires rule schema version 8 or later."));
+            return invalid(QCoreApplication::translate("Windows2Tray", "Whole window class requires rule schema version 8 or later."));
         const auto types = match.value(QStringLiteral("windowTypes"));
         if (!onlyKeys(match, matchKeys) || !types.isArray() || types.toArray().isEmpty() ||
             types.toArray().size() > 3 || !match.value(QStringLiteral("includeChildren")).isBool()) {
-            return invalid(QCoreApplication::translate("Minimize2Tray", "A rule has invalid window types or child-window settings."));
+            return invalid(QCoreApplication::translate("Windows2Tray", "A rule has invalid window types or child-window settings."));
         }
         QSet<QString> seenTypes;
         for (const auto &type : types.toArray()) {
@@ -365,7 +368,7 @@ bool decodeRules(const QString &json, QVariantList &rules, QString &error) {
                 !QStringList{QStringLiteral("normal"), QStringLiteral("dialog"), QStringLiteral("utility")}.contains(
                     type.toString()) ||
                 seenTypes.contains(type.toString())) {
-                return invalid(QCoreApplication::translate("Minimize2Tray", "A rule contains an unsupported or repeated window type."));
+                return invalid(QCoreApplication::translate("Windows2Tray", "A rule contains an unsupported or repeated window type."));
             }
             seenTypes.insert(type.toString());
         }
@@ -383,31 +386,31 @@ bool decodeRules(const QString &json, QVariantList &rules, QString &error) {
                 (!QStringList{QStringLiteral("equals"), QStringLiteral("contains"), QStringLiteral("regexp")}.contains(
                      op) ||
                  (version < 8 && op != QLatin1String("equals") && (identity || op != QLatin1String("contains"))))) {
-                return invalid(QCoreApplication::translate("Minimize2Tray", "A matching condition has an invalid operator or value."));
+                return invalid(QCoreApplication::translate("Windows2Tray", "A matching condition has an invalid operator or value."));
             }
             const QString pattern = condition.value(QStringLiteral("value")).toString();
             if (op == QLatin1String("regexp") && !boundedExpression(pattern).isValid())
-                return invalid(QCoreApplication::translate("Minimize2Tray", "A regular expression is invalid or exceeds the supported complexity."));
+                return invalid(QCoreApplication::translate("Windows2Tray", "A regular expression is invalid or exceeds the supported complexity."));
             if (identity && op == QLatin1String("equals") &&
                 (protectedIdentity(pattern) ||
                  (key != QLatin1String("legacyClass") &&
                   (pattern.contains(QLatin1Char('/')) || pattern.contains(QLatin1Char('\\')) ||
                    pattern.contains(QLatin1Char(':')))))) {
                 return invalid(
-                    QCoreApplication::translate("Minimize2Tray", "Configuration hosts, Minimize2Tray itself and paths cannot be used as application targets."));
+                    QCoreApplication::translate("Windows2Tray", "Configuration hosts, Windows2Tray itself and paths cannot be used as application targets."));
             }
             hasIdentity = hasIdentity || identity;
         }
         if (!hasIdentity) {
-            return invalid(QCoreApplication::translate("Minimize2Tray", "Select an application ID, window class or instance for each rule."));
+            return invalid(QCoreApplication::translate("Windows2Tray", "Select an application ID, window class or instance for each rule."));
         }
         if (version >= 6 &&
             !rule.value(QStringLiteral("behavior")).toObject().value(QStringLiteral("terminateOnLogout")).isBool())
-            return invalid(QCoreApplication::translate("Minimize2Tray", "Quit on logout must be a boolean setting."));
+            return invalid(QCoreApplication::translate("Windows2Tray", "Quit on logout must be a boolean setting."));
         if (version >= 9) {
             const auto inactive = rule.value(QStringLiteral("inactiveMatch")).toObject();
             if (!rule.value(QStringLiteral("inactiveMatch")).isObject() || !onlyKeys(inactive, conditions))
-                return invalid(QCoreApplication::translate("Minimize2Tray", "The inactive matching properties are invalid."));
+                return invalid(QCoreApplication::translate("Windows2Tray", "The inactive matching properties are invalid."));
             for (auto it = inactive.begin(); it != inactive.end(); ++it) {
                 const auto condition = it.value().toObject();
                 // Inactive values never participate in matching. Validate a pattern when re-enabled.
@@ -416,7 +419,7 @@ bool decodeRules(const QString &json, QVariantList &rules, QString &error) {
                     !validString(condition.value(QStringLiteral("value")), 1024, false) ||
                     !QStringList{QStringLiteral("equals"), QStringLiteral("contains"), QStringLiteral("regexp")}
                         .contains(condition.value(QStringLiteral("operator")).toString()))
-                    return invalid(QCoreApplication::translate("Minimize2Tray", "An inactive matching property has invalid or conflicting fields."));
+                    return invalid(QCoreApplication::translate("Windows2Tray", "An inactive matching property has invalid or conflicting fields."));
             }
         }
         auto decoded = rule.toVariantMap();
@@ -470,11 +473,20 @@ bool decodeRules(const QString &json, QVariantList &rules, QString &error) {
 static QVariantList legacyRules(const KConfigGroup &group, QString &error) {
     const QString legacy = group.readEntry("hideByDefaultClass", QString());
     QVariantList rules;
+    if (legacy.size() > 1024 * 1024) {
+        error = QCoreApplication::translate("Windows2Tray", "The previous class list exceeds the 1 MiB import limit.");
+        return {};
+    }
     QSet<QString> seen;
-    for (const auto &entry : legacy.split(QLatin1Char(','))) {
-        const QString name = entry.trimmed();
+    // Tokenize without allocating a potentially huge list of empty comma-separated entries.
+    for (const auto entry : QStringTokenizer{legacy, QLatin1Char(',')}) {
+        const QString name = entry.trimmed().toString();
         if (name.isEmpty() || seen.contains(name) || protectedIdentity(name)) {
             continue;
+        }
+        if (name.size() > 1024 || rules.size() >= MaxRules) {
+            error = QCoreApplication::translate("Windows2Tray", "The previous class list contains too many or oversized entries.");
+            return {};
         }
         seen.insert(name);
         auto rule = newRule();
@@ -489,7 +501,7 @@ static QVariantList legacyRules(const KConfigGroup &group, QString &error) {
         rule[QStringLiteral("title")] =
             (service && service->isApplication() && !service->name().isEmpty() ? service->name() : name).left(256);
         rule[QStringLiteral("description")] =
-            QCoreApplication::translate("Minimize2Tray", "Imported from previous settings. Matches class or instance: ") + name;
+            QCoreApplication::translate("Windows2Tray", "Imported from previous settings. Matches class or instance: ") + name;
         auto match = rule.value(QStringLiteral("match")).toMap();
         match[QStringLiteral("legacyClass")] =
             QVariantMap{{QStringLiteral("operator"), QStringLiteral("equals")}, {QStringLiteral("value"), name}};
@@ -504,6 +516,8 @@ static QVariantList legacyRules(const KConfigGroup &group, QString &error) {
 }
 
 QVariantList readRules(KConfig &config, QString &error) {
+    if (!migrateConfiguration(config, error))
+        return {};
     error.clear();
     KConfigGroup group(&config, ConfigGroup);
     QVariantList rules;
@@ -515,7 +529,7 @@ QVariantList readRules(KConfig &config, QString &error) {
     QDir().mkpath(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation));
     QLockFile lock(configLockPath());
     if (!lock.tryLock(0)) {
-        error = QCoreApplication::translate("Minimize2Tray", "Another Minimize2Tray window is updating the configuration. Try again.");
+        error = QCoreApplication::translate("Windows2Tray", "Another Windows2Tray window is updating the configuration. Try again.");
         QString legacyError;
         const auto fallback = legacyRules(group, legacyError);
         if (!legacyError.isEmpty())
@@ -532,7 +546,7 @@ QVariantList readRules(KConfig &config, QString &error) {
     if (!error.isEmpty())
         return {};
     if (group.isEntryImmutable("rules") || !config.isConfigWritable(false)) {
-        error = QCoreApplication::translate("Minimize2Tray", "The previous settings are read-only. They remain active, but could not be migrated.");
+        error = QCoreApplication::translate("Windows2Tray", "The previous settings are read-only. They remain active, but could not be migrated.");
         return rules;
     }
     if (!group.hasKey("legacyClassBackup")) {
@@ -541,7 +555,7 @@ QVariantList readRules(KConfig &config, QString &error) {
     group.writeEntry("rules", encodeRules(rules));
     if (!config.sync()) {
         config.markAsClean();
-        error = QCoreApplication::translate("Minimize2Tray", "The previous settings could not be migrated. Check that kwinrc is writable.");
+        error = QCoreApplication::translate("Windows2Tray", "The previous settings could not be migrated. Check that kwinrc is writable.");
     }
     return rules;
 }
@@ -582,28 +596,28 @@ QString windowType(const QVariantMap &window) {
 
 QString matchFailure(const QVariantMap &rule, const QVariantMap &window) {
     if (protectedWindow(window)) {
-        return QCoreApplication::translate("Minimize2Tray", "Protected configuration or system window");
+        return QCoreApplication::translate("Windows2Tray", "Protected configuration or system window");
     }
     if (!rule.value(QStringLiteral("enabled")).toBool()) {
-        return QCoreApplication::translate("Minimize2Tray", "Rule disabled");
+        return QCoreApplication::translate("Windows2Tray", "Rule disabled");
     }
     if (!window.contains(QStringLiteral("minimizable")) || !window.contains(QStringLiteral("modal")) ||
         !window.contains(QStringLiteral("specialWindow"))) {
-        return QCoreApplication::translate("Minimize2Tray", "Refresh with Minimize2Tray enabled to verify eligibility");
+        return QCoreApplication::translate("Windows2Tray", "Refresh with Windows2Tray enabled to verify eligibility");
     }
     const QString type = windowType(window);
     if (!window.value(QStringLiteral("minimizable")).toBool() || window.value(QStringLiteral("modal")).toBool() ||
         window.value(QStringLiteral("specialWindow")).toBool() ||
         !QStringList{QStringLiteral("normal"), QStringLiteral("dialog"), QStringLiteral("utility")}.contains(type)) {
-        return QCoreApplication::translate("Minimize2Tray", "Window cannot safely be minimized");
+        return QCoreApplication::translate("Windows2Tray", "Window cannot safely be minimized");
     }
     const auto match = rule.value(QStringLiteral("match")).toMap();
     if (!match.value(QStringLiteral("windowTypes")).toStringList().contains(type)) {
-        return QCoreApplication::translate("Minimize2Tray", "Different window type");
+        return QCoreApplication::translate("Windows2Tray", "Different window type");
     }
     if (!match.value(QStringLiteral("includeChildren")).toBool() &&
         (window.value(QStringLiteral("hasTransientParent")).toBool() || type == QLatin1String("dialog"))) {
-        return QCoreApplication::translate("Minimize2Tray", "Child window or dialog");
+        return QCoreApplication::translate("Windows2Tray", "Child window or dialog");
     }
     for (auto it = match.begin(); it != match.end(); ++it) {
         if (it.key() == QLatin1String("windowTypes") || it.key() == QLatin1String("includeChildren")) {
@@ -621,7 +635,7 @@ QString matchFailure(const QVariantMap &rule, const QVariantMap &window) {
             };
             if (!matches(window.value(QStringLiteral("resourceName")).toString()) &&
                 !matches(window.value(QStringLiteral("resourceClass")).toString())) {
-                return QCoreApplication::translate("Minimize2Tray", "Different class or instance");
+                return QCoreApplication::translate("Windows2Tray", "Different class or instance");
             }
             continue;
         }
@@ -644,16 +658,16 @@ QString matchFailure(const QVariantMap &rule, const QVariantMap &window) {
                                              : actual == wanted);
         if (!matches) {
             if (it.key() == QLatin1String("desktopFile"))
-                return QCoreApplication::translate("Minimize2Tray", "Different application");
+                return QCoreApplication::translate("Windows2Tray", "Different application");
             if (it.key() == QLatin1String("resourceClass"))
-                return QCoreApplication::translate("Minimize2Tray", "Different window class");
+                return QCoreApplication::translate("Windows2Tray", "Different window class");
             if (it.key() == QLatin1String("resourceClassComplete"))
-                return QCoreApplication::translate("Minimize2Tray", "Different whole window class");
+                return QCoreApplication::translate("Windows2Tray", "Different whole window class");
             if (it.key() == QLatin1String("resourceName"))
-                return QCoreApplication::translate("Minimize2Tray", "Different window instance");
+                return QCoreApplication::translate("Windows2Tray", "Different window instance");
             if (it.key() == QLatin1String("role"))
-                return QCoreApplication::translate("Minimize2Tray", "Different window role");
-            return QCoreApplication::translate("Minimize2Tray", "Different window title");
+                return QCoreApplication::translate("Windows2Tray", "Different window role");
+            return QCoreApplication::translate("Windows2Tray", "Different window title");
         }
     }
     return {};
@@ -668,55 +682,55 @@ QString ruleSummary(const QVariantMap &rule) {
         if (!value.isEmpty()) {
             QString label;
             if (qstrcmp(key, "desktopFile") == 0)
-                label = QCoreApplication::translate("Minimize2Tray", "App");
+                label = QCoreApplication::translate("Windows2Tray", "App");
             else if (qstrcmp(key, "resourceClass") == 0)
-                label = QCoreApplication::translate("Minimize2Tray", "Class");
+                label = QCoreApplication::translate("Windows2Tray", "Class");
             else if (qstrcmp(key, "resourceClassComplete") == 0)
-                label = QCoreApplication::translate("Minimize2Tray", "Whole class");
+                label = QCoreApplication::translate("Windows2Tray", "Whole class");
             else if (qstrcmp(key, "resourceName") == 0)
-                label = QCoreApplication::translate("Minimize2Tray", "Instance");
+                label = QCoreApplication::translate("Windows2Tray", "Instance");
             else if (qstrcmp(key, "legacyClass") == 0)
-                label = QCoreApplication::translate("Minimize2Tray", "Class or instance");
+                label = QCoreApplication::translate("Windows2Tray", "Class or instance");
             else if (qstrcmp(key, "role") == 0)
-                label = QCoreApplication::translate("Minimize2Tray", "Role");
+                label = QCoreApplication::translate("Windows2Tray", "Role");
             else
-                label = QCoreApplication::translate("Minimize2Tray", "Title");
+                label = QCoreApplication::translate("Windows2Tray", "Title");
             parts.append(label + QStringLiteral(": ") + value);
         }
     }
     QStringList types;
     for (const auto &type : match.value(QStringLiteral("windowTypes")).toStringList()) {
-        types.append(type == QLatin1String("normal")   ? QCoreApplication::translate("Minimize2Tray", "Normal window")
-                     : type == QLatin1String("dialog") ? QCoreApplication::translate("Minimize2Tray", "Dialog")
-                                                       : QCoreApplication::translate("Minimize2Tray", "Utility window"));
+        types.append(type == QLatin1String("normal")   ? QCoreApplication::translate("Windows2Tray", "Normal window")
+                     : type == QLatin1String("dialog") ? QCoreApplication::translate("Windows2Tray", "Dialog")
+                                                       : QCoreApplication::translate("Windows2Tray", "Utility window"));
     }
     parts.append(types.join(QStringLiteral(", ")));
     if (!match.value(QStringLiteral("includeChildren")).toBool()) {
-        parts.append(QCoreApplication::translate("Minimize2Tray", "No child windows"));
+        parts.append(QCoreApplication::translate("Windows2Tray", "No child windows"));
     }
     const auto behavior = rule.value(QStringLiteral("behavior")).toMap();
-    parts.append(behavior.value(QStringLiteral("inheritStartup")).toBool() ? QCoreApplication::translate("Minimize2Tray", "Use global startup")
-                 : behavior.value(QStringLiteral("startInTray")).toBool()  ? QCoreApplication::translate("Minimize2Tray", "Start in tray")
-                 : behavior.value(QStringLiteral("autoPin")).toBool()      ? QCoreApplication::translate("Minimize2Tray", "Pin without initially hiding")
-                                                                           : QCoreApplication::translate("Minimize2Tray", "No startup action"));
+    parts.append(behavior.value(QStringLiteral("inheritStartup")).toBool() ? QCoreApplication::translate("Windows2Tray", "Use global startup")
+                 : behavior.value(QStringLiteral("startInTray")).toBool()  ? QCoreApplication::translate("Windows2Tray", "Start in tray")
+                 : behavior.value(QStringLiteral("autoPin")).toBool()      ? QCoreApplication::translate("Windows2Tray", "Pin without initially hiding")
+                                                                           : QCoreApplication::translate("Windows2Tray", "No startup action"));
     if (behavior.value(QStringLiteral("startupProtection")).toBool())
-        parts.append(QCoreApplication::translate("Minimize2Tray", "Retry early startup restoration once"));
+        parts.append(QCoreApplication::translate("Windows2Tray", "Retry early startup restoration once"));
     const QString minimize = behavior.value(QStringLiteral("minimizeToTray")).toString();
-    parts.append(minimize == QLatin1String("enabled") ? QCoreApplication::translate("Minimize2Tray", "Minimize to tray: on")
-                 : minimize == QLatin1String("disabled") ? QCoreApplication::translate("Minimize2Tray", "Minimize to tray: off")
-                                                       : QCoreApplication::translate("Minimize2Tray", "Minimize to tray: use global setting"));
-    parts.append(behavior.value(QStringLiteral("closeToTray")).toBool() ? QCoreApplication::translate("Minimize2Tray", "Close to tray: optional shortcut")
-                                                                      : QCoreApplication::translate("Minimize2Tray", "Close to tray: off"));
+    parts.append(minimize == QLatin1String("enabled") ? QCoreApplication::translate("Windows2Tray", "Minimize to tray: on")
+                 : minimize == QLatin1String("disabled") ? QCoreApplication::translate("Windows2Tray", "Minimize to tray: off")
+                                                       : QCoreApplication::translate("Windows2Tray", "Minimize to tray: use global setting"));
+    parts.append(behavior.value(QStringLiteral("closeToTray")).toBool() ? QCoreApplication::translate("Windows2Tray", "Close to tray: optional shortcut")
+                                                                      : QCoreApplication::translate("Windows2Tray", "Close to tray: off"));
     if (behavior.value(QStringLiteral("skipNativeTray")).toBool())
-        parts.append(QCoreApplication::translate("Minimize2Tray", "Skip while a native tray is active"));
+        parts.append(QCoreApplication::translate("Windows2Tray", "Skip while a native tray is active"));
     if (behavior.value(QStringLiteral("terminateOnLogout")).toBool())
-        parts.append(QCoreApplication::translate("Minimize2Tray", "Quit on logout when closing is disabled"));
+        parts.append(QCoreApplication::translate("Windows2Tray", "Quit on logout when closing is disabled"));
     return parts.join(QStringLiteral(" · "));
 }
 
 QString searchText(const QVariantMap &rule) {
-    return (rule.value(QStringLiteral("autoCreated")).toBool() ? QCoreApplication::translate("Minimize2Tray", "Auto-created") + QLatin1Char('\n') : QString()) +
+    return (rule.value(QStringLiteral("autoCreated")).toBool() ? QCoreApplication::translate("Windows2Tray", "Auto-created") + QLatin1Char('\n') : QString()) +
            rule.value(QStringLiteral("title")).toString() + QLatin1Char('\n') +
            rule.value(QStringLiteral("description")).toString() + QLatin1Char('\n') + ruleSummary(rule);
 }
-} // namespace Minimize2Tray
+} // namespace Windows2Tray

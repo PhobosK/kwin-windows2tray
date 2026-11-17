@@ -15,8 +15,8 @@ import source
 
 PACKAGING = Path(__file__).resolve().parent
 ROOT = PACKAGING.parent
-NAME = "kwin6-script-minimize2tray"
-REPOSITORY = "https://github.com/PhobosK/kwin-minimize2tray"
+NAME = "kwin6-script-windows2tray"
+REPOSITORY = "https://github.com/PhobosK/kwin-windows2tray"
 
 
 def replace_once(contents, old, new):
@@ -34,7 +34,7 @@ def prepare(args):
         suffix = args.commit.lower()
     if args.sha256:
         source.require(source.DIGEST.fullmatch(args.sha256), "--sha256 requires a lowercase SHA-256 digest.")
-    archive_name = f"kwin-minimize2tray-{suffix}.tar.gz"
+    archive_name = f"kwin-windows2tray-{suffix}.tar.gz"
     archive_url = f"{REPOSITORY}/releases/download/v{version}/{archive_name}"
     output = args.output.absolute()
     source.require(not output.resolve().is_relative_to(PACKAGING), "Output must be outside distro.")
@@ -52,18 +52,21 @@ def prepare(args):
             checksum = source.digest(archive)
             source.require(not args.sha256 or checksum == args.sha256, "Source archive checksum mismatch.")
             tree = source.extract(archive, work / "unpacked")
-            source.require(tree.name == f"kwin-minimize2tray-{suffix}", "Archive root does not match the selected source.")
-            for name in ("CMakeLists.txt", "plugin/CMakeLists.txt", "plugin/configmodule.cpp", "package/metadata.json", "LICENSE", "README.md", "CONTRIBUTING.md"):
+            source.require(tree.name == f"kwin-windows2tray-{suffix}", "Archive root does not match the selected source.")
+            for name in ("CMakeLists.txt", "plugin/CMakeLists.txt", "plugin/configmodule.cpp",
+                         "package/metadata.json", "data/io.github.phobosk.Windows2Tray.desktop",
+                         "LICENSE", "README.md", "CONTRIBUTING.md"):
                 path = tree / name
                 source.require(path.is_file() and path.resolve().is_relative_to(tree), f"Missing/unsafe source file: {name}")
+            source.inspect_source(tree)  # Includes the installed application-icon resources.
             selected = json.loads((tree / "package/metadata.json").read_text())["KPlugin"]
             source.require(selected["Id"] == source.SCRIPT_ID and selected["Version"] == version, "Source identity/version mismatch.")
             if args.format == "arch":
                 recipe = (PACKAGING / "arch/PKGBUILD").read_text()
                 source.require(f"pkgver={version}\n" in recipe, "PKGBUILD version mismatch.")
                 recipe = replace_once(recipe, '_source_sha256=\'\'', f"_source_sha256='{checksum}'")
-                recipe = replace_once(recipe, '_source_name="kwin-minimize2tray-${pkgver}.tar.gz"', f"_source_name='{archive_name}'")
-                recipe = replace_once(recipe, '_source_dir="kwin-minimize2tray-${pkgver}"', f"_source_dir='kwin-minimize2tray-{suffix}'")
+                recipe = replace_once(recipe, '_source_name="kwin-windows2tray-${pkgver}.tar.gz"', f"_source_name='{archive_name}'")
+                recipe = replace_once(recipe, '_source_dir="kwin-windows2tray-${pkgver}"', f"_source_dir='kwin-windows2tray-{suffix}'")
                 (output / "PKGBUILD").write_text(recipe)
                 shutil.copyfile(archive, output / archive_name)
             else:
@@ -73,8 +76,8 @@ def prepare(args):
                 recipe_path = package / f"{NAME}-{version}.ebuild"
                 source.require(recipe_path.is_file(), "Ebuild version mismatch.")
                 recipe = recipe_path.read_text()
-                recipe = replace_once(recipe, 'SRC_URI="${HOMEPAGE}/releases/download/v${PV}/kwin-minimize2tray-${PV}.tar.gz"', f'SRC_URI="{archive_url}"')
-                recipe = replace_once(recipe, 'S="${WORKDIR}/kwin-minimize2tray-${PV}"', f'S="${{WORKDIR}}/kwin-minimize2tray-{suffix}"')
+                recipe = replace_once(recipe, 'SRC_URI="${HOMEPAGE}/releases/download/v${PV}/kwin-windows2tray-${PV}.tar.gz"', f'SRC_URI="{archive_url}"')
+                recipe = replace_once(recipe, 'S="${WORKDIR}/kwin-windows2tray-${PV}"', f'S="${{WORKDIR}}/kwin-windows2tray-{suffix}"')
                 recipe_path.write_text(recipe)
                 contents = archive.read_bytes()
                 (package / "Manifest").write_text(
@@ -107,4 +110,4 @@ if __name__ == "__main__":
     try:
         main()
     except (source.SourceError, OSError, ValueError, KeyError, TypeError, source.tarfile.TarError) as error:
-        sys.exit(f"minimize2tray packaging preparation: {error}")
+        sys.exit(f"windows2tray packaging preparation: {error}")

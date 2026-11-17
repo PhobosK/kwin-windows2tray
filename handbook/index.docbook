@@ -3,217 +3,153 @@
 <!ENTITY % addindex "IGNORE">
 <!ENTITY % English "INCLUDE">
 ]>
-<book id="kwin-minimize2tray" lang="&language;">
+<book id="kwin-windows2tray" lang="&language;">
 <bookinfo>
-<title>The Minimize2Tray Handbook</title>
-<date>2026-11-15</date><releaseinfo>3.1.0</releaseinfo>
-<abstract><para>Window rules and tray controls for the PhobosK fork of KWin Minimize2Tray.</para></abstract>
-<keywordset><keyword>KDE</keyword><keyword>KWin</keyword><keyword>Minimize2Tray</keyword></keywordset>
+<title>The Windows2Tray Handbook</title>
+<date>2026-11-17</date><releaseinfo>4.0.0</releaseinfo>
+<abstract><para>Advanced window-to-tray management for KDE Plasma, powered by KWin scripting, with customizable window rules and native Wayland support.</para><para>KWin Windows2Tray is developed and maintained by PhobosK, building on Luis Bocanegra's KWin Minimize2Tray.</para></abstract>
+<keywordset><keyword>KDE</keyword><keyword>KWin</keyword><keyword>Windows2Tray</keyword></keywordset>
 </bookinfo>
 
 <chapter id="introduction"><title>Getting started</title>
-<para>Enable <guilabel>Minimize2Tray</guilabel> on the <guilabel>KWin Scripts</guilabel> page in System Settings. The script requires its native tray plugin and configuration module.</para>
-<para>Native Wayland and X11 windows are supported. Applications may expose different identifying properties in each session type, so use <guibutton>Detect window properties</guibutton> and the preview <emphasis>in the session where you will use the rule</emphasis>.</para>
-
-<sect1 id="tray-controls"><title>Pinning and controlling a window</title>
-<para>Press <keycombo action="simul">&Meta;&Alt;<keycap>Page Down</keycap></keycombo> to pin and hide the active main window. Left-click its tray icon to show or hide that window on its assigned activity and virtual desktop.</para>
-<note><title>One icon, one window</title>
-<para>A tray icon belongs to <emphasis role="bold">one window</emphasis>, rather than every window of the application. Hidden windows normally leave the taskbar, switcher and pager; an attention request may expose a window on the taskbar.</para>
-</note>
-<para>Right-click an icon for these actions, in menu order:</para>
+<para><emphasis role="bold">Your windows. Your rules. Powered by KWin.</emphasis></para>
+<para>KWin Windows2Tray extends Plasma's window management through KWin scripting and Qt integration. Give an application window its own tray icon, then minimize, hide or restore it when you need it. The application keeps running without occupying the taskbar, even if it has no tray feature of its own.</para>
+<para>Choose window-specific rules and automatic actions to suit the way you work. When you bring a window back, its geometry, desktop and activity assignments are preserved. You can start with one window and add automation later.</para>
+<para>After installation, enable <emphasis role="bold"><guilabel>KWin Windows2Tray</guilabel></emphasis> in <emphasis role="bold"><guilabel>System Settings → Window Management → KWin Scripts</guilabel></emphasis>. Open its settings from that page or the application menu. Opening settings alone does not enable the script.</para>
+<note><title>Wayland and X11</title><para>Windows2Tray is developed and tested on KDE Plasma with Wayland. X11 code paths remain, but this substantially changed fork has not been tested in an X11 session. X11 testing and reports are welcome at <ulink url="https://github.com/PhobosK/kwin-windows2tray/issues">the issue tracker</ulink>; reports about the original project do not establish compatibility here.</para></note>
+<sect1 id="tray-controls"><title>Put a window in the tray</title>
+<para>Activate the window, then press <keycombo action="simul">&Meta;&Ctrl;<keycap>Page Down</keycap></keycombo>. The window is hidden and an icon appears in the system tray. Left-click that icon to show or hide the window. Showing it takes you to its assigned activity and virtual desktop.</para>
+<tip><title>Try it with one window first</title><para>Pinning a window this way is temporary. Once you are happy with the behavior, create a rule to repeat it automatically next time.</para></tip>
+<note><title>One icon belongs to one window</title><para>Another window of the same application can have its own icon. Hidden windows normally disappear from the taskbar, window switcher and pager. A window requesting your attention may reappear on the taskbar.</para></note>
+<para>Right-click the icon to choose an action:</para>
 <variablelist>
-<varlistentry><term>Show/Hide</term><listitem><para>Restore the window or hide it in the tray. Showing a window prevents startup hiding from running again for it; later minimize or optional close actions can still hide it.</para></listitem></varlistentry>
-<varlistentry><term>Unpin</term><listitem><para>Show the window and remove its tray icon. Automatic actions stay suppressed until no enabled rule matches or you manually pin the window again.</para></listitem></varlistentry>
-<varlistentry><term>Add tray rule…</term><listitem><para>Pick a window and create or review its automatic tray rule. See <xref linkend="creating-rules"/>.</para></listitem></varlistentry>
-<varlistentry><term>Configure…</term><listitem><para>Open Minimize2Tray settings and rules for all applications.</para></listitem></varlistentry>
-<varlistentry><term>About</term><listitem><para>View the version, upstream authorship and fork links.</para></listitem></varlistentry>
-<varlistentry><term>Quit</term><listitem><para>Close the associated window normally. Other windows of that application may remain open.</para></listitem></varlistentry>
+<varlistentry><term><emphasis role="bold">Show/Hide</emphasis></term><listitem><para>Bring the window back or put it away. Choosing Show prevents another startup hide for that window; minimizing it later can still hide it again.</para></listitem></varlistentry>
+<varlistentry><term><emphasis role="bold">Unpin</emphasis></term><listitem><para>Show the window and remove its tray icon. Rules leave it alone until it no longer matches any enabled rule, or you pin it again yourself.</para></listitem></varlistentry>
+<varlistentry><term><emphasis role="bold">Add tray rule…</emphasis></term><listitem><para>Pick a window and set up automatic tray handling. See <xref linkend="creating-rules"/>.</para></listitem></varlistentry>
+<varlistentry><term><emphasis role="bold">Configure…</emphasis></term><listitem><para>Open the settings and rules for all applications.</para></listitem></varlistentry>
+<varlistentry><term><emphasis role="bold">About</emphasis></term><listitem><para>Find the version, authors and links to the project.</para></listitem></varlistentry>
+<varlistentry><term><emphasis role="bold">Quit</emphasis></term><listitem><para>Ask this window to close. The application decides whether other windows remain open. See <link linkend="troubleshooting">troubleshooting</link> if KDE has blocked closing.</para></listitem></varlistentry>
 </variablelist>
+<para>For an explanation of an option, open settings and hover over it or its small information icon. Plasma may not show hover help for tray-menu entries.</para>
 </sect1>
-
 <sect1 id="shortcuts"><title>Keyboard shortcuts</title>
-<para>In <guilabel>System Settings</guilabel>, open <guilabel>Shortcuts</guilabel> and search for Minimize2Tray's actions.</para>
+<para>Open <emphasis role="bold"><guilabel>System Settings → Keyboard → Shortcuts → KWin</guilabel></emphasis> to choose your own combinations.</para>
 <informaltable><tgroup cols="2"><thead><row><entry>Action</entry><entry>Default shortcut</entry></row></thead><tbody>
-<row><entry>Minimize to tray</entry><entry><keycombo action="simul">&Meta;&Alt;<keycap>Page Down</keycap></keycombo></entry></row>
-<row><entry>Add tray rule</entry><entry>Unassigned</entry></row>
-<row><entry>Close or hide window to tray</entry><entry>Unassigned</entry></row>
+<row><entry><emphasis role="bold">Minimize to tray</emphasis></entry><entry><keycombo action="simul">&Meta;&Ctrl;<keycap>Page Down</keycap></keycombo></entry></row>
+<row><entry><emphasis role="bold">Add tray rule</emphasis></entry><entry>Unassigned</entry></row>
+<row><entry><emphasis role="bold">Close or hide window to tray</emphasis></entry><entry>Unassigned</entry></row>
 </tbody></tgroup></informaltable>
-<para>KDE manages shortcut assignments separately. They are <emphasis>not included</emphasis> in Minimize2Tray configuration backups.</para>
+<para>KDE keeps previous assignments when you upgrade. If the old combination is still assigned, change it here or select the new default. Shortcuts are managed by KDE and are not included in Windows2Tray configuration backups.</para>
 </sect1>
 </chapter>
 
-<chapter id="rules"><title>Window rules</title>
-<para><emphasis role="bold">Choose which windows match, then choose what happens to them.</emphasis> Rules can pin a window, start it hidden, hide it when minimized, or use an optional close shortcut.</para>
-<tip><title>Find the help you need</title>
-<para>Start with <link linkend="creating-rules">Creating and reviewing rules</link>, check <link linkend="matching">Matching properties</link>, then choose your <link linkend="actions">Rule actions</link>. The <link linkend="preview-help">preview and inline help</link> explain the editor's unsaved settings.</para>
-</tip>
-<sect1 id="creating-rules"><title>Creating and reviewing rules</title>
-<para><guibutton>Add rule…</guibutton> opens a manual editor. To generate a rule from a window, use <guimenuitem>Add tray rule…</guimenuitem> from any managed tray icon or its assigned shortcut:</para>
+<chapter id="rules"><title>Make it automatic with rules</title>
+<para>A rule answers two questions: <emphasis role="bold">which windows should it handle, and what should happen to them?</emphasis> You can use one rule for an application or a more specific rule for a particular kind of window.</para>
+<tip><title>The easiest way to start</title><para>Let Windows2Tray read a window's properties for you. Then use the <link linkend="preview-help">preview</link> to check the result before applying your changes.</para></tip>
+<sect1 id="creating-rules"><title>Create or edit a rule</title>
+<para>Right-click any managed tray icon and choose <emphasis role="bold"><guimenuitem>Add tray rule…</guimenuitem></emphasis>:</para>
 <orderedlist>
-<listitem><para>Select the desired application window with KWin's native crosshair picker. Press <keycap>Escape</keycap> to cancel.</para></listitem>
-<listitem><para>If a rule already matches, choose <guibutton>Edit existing rule</guibutton>, <guibutton>Create a narrower rule</guibutton> or <guibutton>Cancel</guibutton>.</para></listitem>
-<listitem><para>For a new rule, Minimize2Tray saves the rule and hides the selected window. Choose <guibutton>Review rule…</guibutton> to inspect it, or <guibutton>Keep rule</guibutton> to finish without another dialog.</para></listitem>
+<listitem><para>Use the crosshair pointer to select the window. Press <keycap>Escape</keycap> if you change your mind.</para></listitem>
+<listitem><para>If a rule already covers that window, choose <emphasis role="bold"><guibutton>Edit existing rule</guibutton></emphasis>, <emphasis role="bold"><guibutton>Create a narrower rule</guibutton></emphasis> or <emphasis role="bold"><guibutton>Cancel</guibutton></emphasis>.</para></listitem>
+<listitem><para>A new rule is saved and the window is hidden. Choose <emphasis role="bold"><guibutton>Review rule…</guibutton></emphasis> to check it, or <emphasis role="bold"><guibutton>Keep rule</guibutton></emphasis> to finish.</para></listitem>
 </orderedlist>
-<important><title>Automatic rules are saved immediately</title>
-<para>A generated rule explicitly enables <guilabel>Start in tray</guilabel> and <guilabel>Minimize to tray: On</guilabel>. It hides the selected window now and applies those actions to future matches.</para>
-</important>
-<para>Automatic rules use available application identity, class, instance, role and type. An exact title narrows the selection when needed. Indistinguishable windows are rejected rather than guessed.</para>
-<tip><title>Prefer stable properties</title>
-<para>A window role is usually more stable than a title. An exact title stops matching when the title changes. A narrower rule does <emphasis>not disable</emphasis> the wider rule: both rules' enabled actions still combine.</para>
-</tip>
-
-<para><emphasis role="bold">Existing values are never replaced by suggestions.</emphasis> Colored suggestions remain inactive until you select <guilabel>Use</guilabel>. The <guilabel>Automatically created</guilabel> label identifies a rule kept as generated, including one reviewed without changes. Saving a change removes the label; reverting edits before saving preserves it.</para>
-<para>A rule's name and description organize the list; they do not match window titles. <guilabel>Enable this rule</guilabel> controls whether its conditions and actions apply. Search filters only the visible list.</para>
-<para><guilabel>Sort by</guilabel> orders the list by name or creation time without changing stored rule order. Older rules may have unknown creation dates. <guibutton>Delete</guibutton> and <guibutton>Undo delete</guibutton> affect the pending list until Apply or OK saves it.</para>
+<important><title>This action saves the new rule straight away</title><para>The rule uses <emphasis role="bold"><guilabel>Start in tray</guilabel></emphasis> and <emphasis role="bold"><guilabel>Minimize to tray: On</guilabel></emphasis>. It handles the selected window now and future windows that match. Finish any pending settings edits before using this action.</para></important>
+<para>Windows2Tray uses the properties available from the selected window. If it cannot distinguish that window reliably, no automatic rule is created. Use the manual editor to choose the conditions.</para>
+<tip><title>Be careful with changing titles</title><para>A role can distinguish, for example, an application's editor from its main window. A title may change whenever you open a file or page. A rule using an exact title stops matching when that title changes. Creating a narrower rule leaves the broader rule in place; both can still apply.</para></tip>
+<para>You can also choose <emphasis role="bold"><guibutton>Add rule…</guibutton></emphasis> in settings to fill in a rule yourself. Give it a name and description that help you find it later; these do not affect matching. <emphasis role="bold"><guilabel>Enable this rule</guilabel></emphasis> turns its conditions and actions on or off.</para>
+<para>When editing an existing rule, colored suggestions are offered only for unused fields. They do not replace your values or take effect until you select <emphasis role="bold"><guilabel>Use</guilabel></emphasis>. The <emphasis role="bold"><guilabel>Automatically created</guilabel></emphasis> label stays while a rule is unchanged from the generated version, even if you reviewed it. Saving a change removes the label.</para>
+<para>Use search and <emphasis role="bold"><guilabel>Sort by</guilabel></emphasis> to find rules by name or creation time. Older rules may have no recorded creation date. Sorting changes the view, not the saved priority of icon overrides. <emphasis role="bold"><guibutton>Delete</guibutton></emphasis> and <emphasis role="bold"><guibutton>Undo delete</guibutton></emphasis> change the pending list until you save.</para>
 </sect1>
-
-<sect1 id="matching"><title>Matching properties</title>
-<note><title>All checked conditions must match</title>
-<para>Every selected <guilabel>Use</guilabel> condition must match the same window. Separate enabled rules combine their actions.</para>
-</note>
-<para><guibutton>Detect window properties…</guibutton> reads a window using KWin's picker, then lets you choose values to copy. <guilabel>Delay</guilabel> gives you time to open the desired window.</para>
-<para>Related configuration windows are hidden during picking and restored afterwards. With the script disabled, only this configuration process can be hidden. Configuration and system windows remain protected as targets.</para>
+<sect1 id="matching"><title>Choose which windows match</title>
+<para>Choose <emphasis role="bold"><guibutton>Detect window properties…</guibutton></emphasis> and point to the window you want. You can then choose which detected values to copy. Set <emphasis role="bold"><guilabel>Delay</guilabel></emphasis> if you need a moment to open a menu or another window first.</para>
+<para>Related settings windows are put aside during selection and restored afterwards. Keep the script enabled so it can also hide related System Settings windows; with it disabled, only this configuration process can put its windows aside. System and configuration windows cannot be selected as tray targets.</para>
+<note><title>Every checked property must match</title><para>Select <emphasis role="bold"><guilabel>Use</guilabel></emphasis> only for the properties you need. Adding more conditions narrows the rule. Conditions from one rule must all match the same window.</para></note>
 <variablelist>
-<varlistentry><term>Application ID</term><listitem>
-<para>The launcher ID, optionally ending in <literal>.desktop</literal> for an exact match. When a window omits a usable ID, unique installed desktop metadata can associate its class or executable name with a launcher. Ambiguous associations stay unresolved.</para>
-<para>Starting an application through systemd does not require changing its class to the desktop filename. Use the class obtained by Detect or choose an explicit icon instead of inventing an Application ID.</para>
-</listitem></varlistentry>
-<varlistentry><term>Window class, instance and whole class</term><listitem>
-<para>These are application-reported identifiers. <guilabel>Whole window class</guilabel> matches the instance, one space, then the class, as in KWin rules. An instance is not necessarily unique to one window.</para>
-<para>Use Detect for the actual values. Imported <guilabel>Class or instance</guilabel> conditions match either identifier.</para>
-</listitem></varlistentry>
-<varlistentry><term>Window role and title</term><listitem><para>A role may distinguish an editor from the main window. Titles often change with files or pages. Prefer stable properties and inspect the preview before applying.</para></listitem></varlistentry>
-<varlistentry><term>Window type and child protection</term><listitem>
-<para>Choose normal windows, utility windows, non-modal dialogs or all supported types. <guilabel>Keep child windows and dialogs visible</guilabel> excludes children even when their type is selected.</para>
-<para>Modal dialogs, system surfaces, Minimize2Tray, KWin and configuration hosts <emphasis role="bold">always remain protected</emphasis>.</para>
-</listitem></varlistentry>
+<varlistentry><term><emphasis role="bold">Application ID</emphasis></term><listitem><para>Identifies the application's installed launcher. An exact value may include the ending <literal>.desktop</literal>. When the window does not supply an ID, Windows2Tray tries to find an unambiguous installed launcher. Use detection rather than guessing the value, including for applications started by a systemd service.</para></listitem></varlistentry>
+<varlistentry><term><emphasis role="bold">Window class, instance and whole class</emphasis></term><listitem><para>These names come from the application. Detection shows the values to use. <emphasis role="bold"><guilabel>Whole window class</guilabel></emphasis> checks the instance and class together, separated by one space, as in KWin rules. An instance name does not necessarily identify just one window. Older <emphasis role="bold"><guilabel>Class or instance</guilabel></emphasis> conditions can match either name.</para></listitem></varlistentry>
+<varlistentry><term><emphasis role="bold">Window role and title</emphasis></term><listitem><para>Use a role to distinguish different kinds of windows where possible. Use a title only when you need it, remembering that it may change. Check the preview before saving.</para></listitem></varlistentry>
+<varlistentry><term><emphasis role="bold">Window type</emphasis></term><listitem><para>Choose normal windows, utility windows, non-modal dialogs or all supported types. This helps avoid a rule meant for a main window also handling a small helper window.</para></listitem></varlistentry>
+<varlistentry><term><emphasis role="bold">Keep child windows and dialogs visible</emphasis></term><listitem><para>Leaves child windows visible even when their type is selected. Modal dialogs, system windows, KWin and Windows2Tray's configuration windows are always protected.</para></listitem></varlistentry>
 </variablelist>
-
-<sect2 id="match-modes"><title>Match modes</title>
-<informaltable><tgroup cols="2"><thead><row><entry>Mode</entry><entry>Meaning</entry></row></thead><tbody>
-<row><entry>Exact match</entry><entry>Compare the complete value.</entry></row>
-<row><entry>Substring match</entry><entry>Find a literal part of the value.</entry></row>
-<row><entry>Regular expression</entry><entry>Search using a PCRE2 expression. Use <literal>^</literal> and <literal>$</literal> to require the complete value.</entry></row>
+<sect2 id="match-modes"><title>Choose how a value is compared</title>
+<informaltable><tgroup cols="2"><thead><row><entry>Match</entry><entry>When to use it</entry></row></thead><tbody>
+<row><entry><emphasis role="bold">Exact match</emphasis></entry><entry>The whole value must be identical. A good starting choice for an application ID or class.</entry></row>
+<row><entry><emphasis role="bold">Substring match</emphasis></entry><entry>The value must contain the text you enter. Useful for a stable part of a changing title.</entry></row>
+<row><entry><emphasis role="bold">Regular expression</emphasis></entry><entry>For more advanced patterns. Use <literal>^</literal> at the start and <literal>$</literal> at the end to check the whole value.</entry></row>
 </tbody></tgroup></informaltable>
-<para>All modes are <emphasis role="bold">case-sensitive</emphasis>. Invalid regular expressions cannot be saved. Expression execution is bounded, and values longer than 4096 characters are truncated for expression matching. An expression exceeding its execution limit does not match. Avoid broad patterns that target unrelated applications.</para>
-
+<para>All three choices distinguish uppercase and lowercase letters. Invalid expressions cannot be saved. Complex expressions have safety limits and may fail to match; keep patterns simple and check the preview.</para>
 </sect2>
-<sect2 id="preview-help"><title>Preview and inline help</title>
-<para><guilabel>Preview with open windows</guilabel> uses your <emphasis>unsaved edits</emphasis>. Click its column headings to sort by Window or Result; the default is Window, ascending. <guibutton>Refresh</guibutton> obtains current properties. The script must be enabled to verify eligibility.</para>
-<para>Small circled information icons beside property labels and the Use and Match column headings show explanations on hover. Individual Use cells, Match dropdowns and Value cells have no extra icons. Their normal hover tooltips still work.</para>
-<para>Unchecked properties retain their last user-selected value and match mode. The value is read-only, with an inactive background and a muted theme-link color; its tooltip warns that the value may be outdated or unsuitable. Re-enable Use to edit it. These values never participate in matching while unchecked.</para>
-<para>Matching windows have a theme-positive background across the whole row and bold text. Protected or unsafe windows have a theme-negative background and faded italic text. Other non-matches keep the ordinary presentation.</para>
-<tip><title>Scroll without changing your rule</title>
-<para>Scrolling over a closed Match dropdown scrolls the editor without changing the match mode. Open the dropdown or use its keyboard controls to make an intentional selection.</para>
-</tip>
+<sect2 id="preview-help"><title>Check the preview and use the hints</title>
+<para><emphasis role="bold"><guilabel>Preview with open windows</guilabel></emphasis> shows what your current edits would do, before you save. Click a column heading to sort by <emphasis role="bold"><guilabel>Window</guilabel></emphasis> or <emphasis role="bold"><guilabel>Result</guilabel></emphasis>; the initial order is by window. Use <emphasis role="bold"><guibutton>Refresh</guibutton></emphasis> after opening or changing a window. Keep the script enabled to check whether a window can safely be handled.</para>
+<para>Matching rows are bold with a positive background color, usually light green. Protected windows use a warning-like negative color, usually light red, with faded italic text. The exact colors follow your theme.</para>
+<para>Hover over an option or the small information icon beside it for an explanation. The <emphasis role="bold"><guilabel>Use</guilabel></emphasis> and <emphasis role="bold"><guilabel>Match</guilabel></emphasis> headings each have one shared information icon. Scrolling over a closed match dropdown does not change its selection.</para>
+<para>Turning off <emphasis role="bold"><guilabel>Use</guilabel></emphasis> keeps your last value and match choice, but makes the value read-only and excludes it from matching. Its muted color and tooltip are reminders to check that the old value is still suitable before enabling it again.</para>
 </sect2>
 </sect1>
-
-<sect1 id="actions"><title>Rule actions</title>
+<sect1 id="actions"><title>Choose what happens to a window</title>
 <variablelist>
-<varlistentry><term>Startup</term><listitem>
-<para><guilabel>Use global startup</guilabel> follows the <guilabel>Tray &amp; badges</guilabel> page. Existing rules retain their previous explicit startup choices when upgraded.</para>
-<itemizedlist>
-<listitem><para><guilabel>No startup action</guilabel>: leave the window alone.</para></listitem>
-<listitem><para><guilabel>Pin without initially hiding</guilabel>: add an icon while preserving visibility.</para></listitem>
-<listitem><para><guilabel>Start in tray</guilabel>: create an icon and hide the window when it first matches, including existing windows when rules are applied.</para></listitem>
-</itemizedlist>
-</listitem></varlistentry>
-<varlistentry><term>Retry early startup restoration once</term><listitem>
-<para>If an application immediately restores itself, retry hiding once within 1.5 seconds. Activation, Show and Unpin cancel the retry. A restore without activation can also be retried, so leave this off if it interferes.</para>
-<para>This takes effect only when the <emphasis>effective</emphasis> startup action is <guilabel>Start in tray</guilabel>.</para>
-</listitem></varlistentry>
-<varlistentry><term>Minimize to tray</term><listitem><para><guilabel>On</guilabel> hides minimized matches in the tray. <guilabel>Off</guilabel> preserves normal minimization. <guilabel>Use global</guilabel> follows Hide on minimize. This works independently of the startup choice.</para></listitem></varlistentry>
-<varlistentry><term>Close to tray through the optional shortcut</term><listitem>
-<para>Assign <guilabel>Close or hide window to tray</guilabel> separately in KDE Shortcuts. It hides matching windows when enabled; otherwise that shortcut closes the window normally.</para>
-<para>It does <emphasis role="bold">not intercept</emphasis> titlebar Close, <keycombo action="simul">&Alt;<keycap>F4</keycap></keycombo> or application Quit.</para>
-</listitem></varlistentry>
-<varlistentry><term>Skip automatic actions when a native tray exists</term><listitem>
-<para>Off by default. The editor warns when a matching window has an active native tray registration. Disable the application's own tray in its settings if you want Minimize2Tray to be the sole tray manager.</para>
-<para>Alternatively, enable this rule's explicit skip option. Only positively identified active native tray items suppress its automatic startup, minimize and close-to-tray actions; manual pins and other matching rules remain independent. If the native tray appears later, automatic pins owned solely by this rule are released. If it disappears, the rule may apply again.</para>
-<note><title>Live detection has limits</title><para>Detection reads the session tray registry asynchronously and matches process identity or exact application identifiers. It excludes Minimize2Tray's own registrations. Titles and substrings are not guessed. An unavailable watcher, unidentified item or registration still starting does not establish a conflict. A missing warning does not prove the application lacks a tray feature. No downloadable application list is used.</para></note>
-</listitem></varlistentry>
-<varlistentry><term>Quit on logout</term><listitem>
-<para>An explicit opt-in to send <literal>SIGTERM</literal> to a verified native Wayland application's process during logout, restart or shutdown if KDE has disabled closing its matching window.</para>
-<warning><title>This may end the entire application process</title>
-<para>The process may terminate <emphasis role="bold">without save prompts</emphasis>. Cancelling logout cannot recover a terminated application.</para>
-</warning>
-<para>Requires Linux 6.13 or later and an adapter built for the running KWin version; rebuild after KWin updates. XWayland, X11, unverifiable and protected processes are left alone. An unavailable build lets you turn an existing opt-in off.</para>
-</listitem></varlistentry>
-<varlistentry><term>Override the tray icon</term><listitem>
-<para><emphasis role="bold">Off by default.</emphasis> Choose a local desktop file or an image supported by Qt. A desktop file supplies only its <literal>Icon</literal> value; its commands are never executed.</para>
-<para>An enabled override replaces all automatic icon detection and affects <emphasis>presentation only</emphasis>, not matching or badges. Keep the file available; a missing icon produces a generic fallback.</para>
-<para>The first enabled override in stored rule order wins when rules overlap. Sorting the visible list does not change that order.</para>
-</listitem></varlistentry>
+<varlistentry><term><emphasis role="bold">Startup</emphasis></term><listitem><para>Choose the window's initial behavior:</para><itemizedlist>
+<listitem><para><emphasis role="bold"><guilabel>Use global startup</guilabel></emphasis> follows the choice on <emphasis role="bold"><guilabel>Tray &amp; badges</guilabel></emphasis>.</para></listitem>
+<listitem><para><emphasis role="bold"><guilabel>No startup action</guilabel></emphasis> leaves the window alone.</para></listitem>
+<listitem><para><emphasis role="bold"><guilabel>Pin without initially hiding</guilabel></emphasis> adds an icon and keeps the window visible.</para></listitem>
+<listitem><para><emphasis role="bold"><guilabel>Start in tray</guilabel></emphasis> adds an icon and hides the window as soon as it matches. Applying a new rule can also hide an already open window.</para></listitem>
+</itemizedlist><para>Upgraded rules keep their previous explicit startup choice.</para></listitem></varlistentry>
+<varlistentry><term><emphasis role="bold">Retry early startup restoration once</emphasis></term><listitem><para>Some applications show themselves again immediately after being hidden. With <emphasis role="bold"><guilabel>Start in tray</guilabel></emphasis>, this option allows one more hide within the first 1.5 seconds. Bringing the window into focus, choosing Show or unpinning cancels the retry. Leave it off if it interferes with restoring a window yourself.</para></listitem></varlistentry>
+<varlistentry><term><emphasis role="bold">Minimize to tray</emphasis></term><listitem><para><emphasis role="bold"><guilabel>On</guilabel></emphasis> puts a minimized matching window in the tray; <emphasis role="bold"><guilabel>Off</guilabel></emphasis> keeps normal minimization. <emphasis role="bold"><guilabel>Use global</guilabel></emphasis> follows <emphasis role="bold"><guilabel>Hide on minimize</guilabel></emphasis>. This is separate from startup: choose <emphasis role="bold"><guilabel>No startup action</guilabel></emphasis> if you only want tray hiding when you minimize.</para></listitem></varlistentry>
+<varlistentry><term><emphasis role="bold">Close to tray through the optional shortcut</emphasis></term><listitem><para>Assign <emphasis role="bold"><guilabel>Close or hide window to tray</guilabel></emphasis> in KDE Shortcuts first. For a matching window with this option on, that shortcut hides it. Otherwise it requests a normal close.</para><para>The option does not change the titlebar Close button, <keycombo action="simul">&Alt;<keycap>F4</keycap></keycombo>, application Quit or tray Quit.</para></listitem></varlistentry>
+<varlistentry><term><emphasis role="bold">Skip when a native tray is active</emphasis></term><listitem><para>If an application already has its own tray icon, you can either disable that feature in the application or let this rule step aside. Enable the skip option for the latter. It is off by default.</para><para>The rule pauses its automatic actions when the application's own active tray icon is positively identified. If that icon appears later, tray handling owned only by this rule is released; other rules and manual pins remain independent. The rule can apply again if the application's icon disappears.</para><note><title>A warning is helpful, but not guaranteed</title><para>Windows2Tray checks the live tray registrations and ignores its own icons. Some applications cannot be identified or register their icon later. No warning does not necessarily mean there is no native tray feature. No application list is downloaded.</para></note></listitem></varlistentry>
+<varlistentry><term><emphasis role="bold">Quit on logout</emphasis></term><listitem><para>Normally, leave this off. It is intended for applications whose windows KDE has been told not to close. When enabled, Windows2Tray can request termination of a verified native Wayland application process during logout, restart or shutdown.</para><warning><title>Save your work first</title><para>This sends <literal>SIGTERM</literal> and may end all windows in that process without asking you to save. Cancelling logout cannot bring the application back. Processes with protected or non-matching windows are skipped.</para></warning><para>The option requires Linux 6.13 or later and the optional adapter built for your running KWin version. Rebuild it after KWin updates. It does not terminate X11 or XWayland applications; if unavailable, you can still turn off a previously enabled setting.</para></listitem></varlistentry>
+<varlistentry><term><emphasis role="bold">Override the tray icon</emphasis></term><listitem><para>Turn this on to choose a local <literal>.desktop</literal> file or image for the tray icon. It takes priority over automatic icon selection and is off by default. Choosing a desktop file only reads its icon; it never launches its command.</para><para>This changes the picture, not which windows match or which counters appear. Keep the chosen file available. If it goes missing, a generic icon is used. When several rules provide an icon, the first enabled override in saved rule order wins.</para></listitem></varlistentry>
 </variablelist>
-
-<sect2 id="overlapping-rules"><title>When several rules match</title>
-<para>Start in tray wins over pin-only. Minimize On wins over Off, then the global default. Any matching rule can enable Close to tray, startup retry or the explicit logout action. Removing the last automatic action restores state owned by that action; manual pins remain independent.</para>
-<important><title>Editor OK is not the final save</title>
-<para><guibutton>OK</guibutton> in the editor updates the pending rule list; <guibutton>Cancel</guibutton> discards editor changes. <emphasis role="bold">Apply or OK on the main page</emphasis> saves the configuration and updates running windows.</para>
-<para><guibutton>Reload settings</guibutton> discards pending edits when another configuration window has saved.</para>
-</important>
+<sect2 id="overlapping-rules"><title>If more than one rule matches</title>
+<para>Check for another matching rule if changing one rule does not give the expected result. <emphasis role="bold"><guilabel>Start in tray</guilabel></emphasis> takes priority over pinning without hiding. <emphasis role="bold"><guilabel>Minimize to tray: On</guilabel></emphasis> takes priority over Off, followed by the global default. Any matching rule can enable close-to-tray, startup retry or quit-on-logout. Manual pins are separate from automatic rules.</para>
+<important><title>Remember the final Apply</title><para><emphasis role="bold"><guibutton>OK</guibutton></emphasis> in the rule editor updates the rules list. Use <emphasis role="bold"><guibutton>Apply</guibutton></emphasis> or <emphasis role="bold"><guibutton>OK</guibutton></emphasis> in the main configuration window to save and update running windows. Cancel discards pending edits.</para><para>If another configuration window has saved, use <emphasis role="bold"><guibutton>Reload settings</guibutton></emphasis> to load those changes. This discards your pending edits.</para></important>
 </sect2>
 </sect1>
 </chapter>
 
-<chapter id="tray"><title>Tray and badges</title>
-<sect1 id="tray-defaults"><title>Default window actions</title>
-<variablelist>
-<varlistentry><term>Startup</term><listitem><para>The default for rules choosing <guilabel>Use global startup</guilabel>. Its initial value is <guilabel>Start in tray</guilabel>. It never targets applications without a matching rule, and existing rules keep their explicit startup behavior.</para></listitem></varlistentry>
-<varlistentry><term>Hide on minimize</term><listitem><para>The default for inheriting rules and manually pinned windows without matching rules. Per-rule On and Off override it.</para></listitem></varlistentry>
-</variablelist>
-</sect1>
-<sect1 id="badges"><title>Counters, progress and attention</title>
-<para>Applications may publish counters, progress and urgency through Unity LauncherAPI. Minimize2Tray displays the data they publish; <emphasis>notifications do not create unread counts</emphasis>.</para>
-<variablelist>
-<varlistentry><term>Counter as dot</term><listitem><para>Replace a positive number with a dot.</para></listitem></varlistentry>
-<varlistentry><term>Counter display limit</term><listitem><para>Cap the displayed number, for example <literal>99+</literal>, without changing the application's count.</para></listitem></varlistentry>
-</variablelist>
-<para>Progress and attention can overlay the icon. Availability depends on the application and tray host.</para>
-</sect1>
-<sect1 id="tray-icons"><title>Where icons come from</title>
-<para>Icons normally come from the application's installed desktop file, discovered by its reported ID or an unambiguous class/executable association. Otherwise the window icon is retained. User desktop-file overrides in the standard applications directories are honored.</para>
-<tip><title>Choose an icon without changing matching</title>
-<para>A per-rule <guilabel>Override the tray icon</guilabel> has priority over every automatic source. Do not add an unrelated Application ID solely to choose an icon.</para>
-</tip>
-</sect1>
+<chapter id="tray"><title>Tray appearance and defaults</title>
+<sect1 id="tray-defaults"><title>Default window actions</title><para>On <emphasis role="bold"><guilabel>Tray &amp; badges</guilabel></emphasis>, the first choices set the defaults:</para><variablelist>
+<varlistentry><term><emphasis role="bold">Startup</emphasis></term><listitem><para>Applies to rules set to <emphasis role="bold"><guilabel>Use global startup</guilabel></emphasis>. Initially it is <emphasis role="bold"><guilabel>Start in tray</guilabel></emphasis>. It does not affect applications without a matching rule or override rules with an explicit choice.</para></listitem></varlistentry>
+<varlistentry><term><emphasis role="bold">Hide on minimize</emphasis></term><listitem><para>Applies to rules set to <emphasis role="bold"><guilabel>Use global</guilabel></emphasis> and to manually pinned windows with no matching rule. A rule's explicit On or Off choice takes priority.</para></listitem></varlistentry>
+</variablelist></sect1>
+<sect1 id="badges"><title>Counters, progress and attention</title><para>Some applications share a count, progress or attention status with the desktop. Windows2Tray can show this on the tray icon. Notifications alone do not supply unread counts, and a count may be shared by several windows of one application.</para><variablelist>
+<varlistentry><term><emphasis role="bold">Counter as dot</emphasis></term><listitem><para>Show a dot instead of a positive number.</para></listitem></varlistentry>
+<varlistentry><term><emphasis role="bold">Counter display limit</emphasis></term><listitem><para>Shorten large counts, for example to <literal>99+</literal>. This only changes the display.</para></listitem></varlistentry>
+</variablelist><para>If an application does not publish this information, no counter or progress can be shown.</para></sect1>
+<sect1 id="tray-icons"><title>Choose an icon</title><para>Windows2Tray normally uses the application's installed launcher icon, or the window icon if no suitable launcher is found. User-customized launcher icons are respected.</para><tip><title>The right place to fix a wrong icon</title><para>Use <emphasis role="bold"><guilabel>Override the tray icon</guilabel></emphasis> in the rule. Do not change <emphasis role="bold"><guilabel>Application ID</guilabel></emphasis> just to get a different picture: that can stop the rule matching your window.</para></tip></sect1>
 </chapter>
 
-<chapter id="advanced"><title>Backups and troubleshooting</title>
-<sect1 id="troubleshooting"><title>Diagnosing unexpected behavior</title>
-<para>Explicit tray Quit uses the matching KWin adapter to send a close event to the selected native Wayland toplevel even when KDE disables closing. It does not change rules or signal a process; applications may ignore it. Blocked X11/XWayland closes are reported without a PID fallback. Logout termination skips processes with protected or unmatched sibling windows. Debug logging changes take effect immediately; essential errors are recorded even with debugging off.</para>
-<variablelist>
-<varlistentry><term>A window is not hidden</term><listitem><para>Use Detect and Preview to check actual properties, all checked conditions, window type and child protection. On Wayland, do not use X11-only tools as evidence for a native window.</para></listitem></varlistentry>
-<varlistentry><term>The tray icon is generic</term><listitem><para>Check the installed launcher or select a per-rule icon override. Do not add an unrelated Application ID to select an icon.</para></listitem></varlistentry>
-<varlistentry><term>More detail is needed</term><listitem><para><guilabel>Enable debug logging</guilabel> writes diagnostic messages to KWin's logs. Its suboption <guilabel>Record startup and tray timing</guilabel> records bounded, first-use durations for rule processing, icon creation and launcher metadata resolution, plus SNI creation and window removal events. Disabling debug logging also disables timing. Window titles are not included in these timing records.</para></listitem></varlistentry>
-</variablelist>
+<chapter id="advanced"><title>Backups and help with problems</title>
+<sect1 id="troubleshooting"><title>When something does not behave as expected</title><variablelist>
+<varlistentry><term><emphasis role="bold">A window is not hidden</emphasis></term><listitem><para>Use detection again, check the selected properties and look at the preview. Check the window type and child-window protection too. Use values read in the session where you use the rule; X11 tools do not describe a native Wayland window.</para></listitem></varlistentry>
+<varlistentry><term><emphasis role="bold">The icon is generic or incorrect</emphasis></term><listitem><para>Choose <emphasis role="bold"><guilabel>Override the tray icon</guilabel></emphasis> and select a local icon or launcher file. Check that the file is still available.</para></listitem></varlistentry>
+<varlistentry><term><emphasis role="bold">Quit does not close a window</emphasis></term><listitem><para>The application can ignore a close request. If KDE rules block closing, the optional matching KWin adapter can still forward a close request to a native Wayland window. This does not alter the KDE rule or kill the process. A blocked X11/XWayland close is reported, without trying to kill an application by its PID.</para></listitem></varlistentry>
+<varlistentry><term><emphasis role="bold">You need a diagnostic log</emphasis></term><listitem><para>Select <emphasis role="bold"><guilabel>Enable debug logging</guilabel></emphasis> on the advanced page, then choose Apply. The change takes effect immediately, without restarting KWin. Essential errors are recorded even when debug logging is off.</para><para><emphasis role="bold"><guilabel>Record startup and tray timing</guilabel></emphasis> adds timing information about rule processing, icon creation, launcher lookup and window removal. Use it when investigating a startup delay. It requires debug logging and does not record window titles.</para></listitem></varlistentry>
+</variablelist></sect1>
+<sect1 id="tray-input-recovery"><title>Only part of a tray icon responds to clicks</title>
+<para>On Wayland, an older application's tray icon can sometimes leave an invisible area that catches clicks meant for a neighboring icon. Plasma controls the tray layout, so Windows2Tray cannot simply put its icon above that area.</para>
+<para>If you see this symptom, try <emphasis role="bold"><guilabel>Recover stale XEmbed tray input (Wayland)</guilabel></emphasis>. It is off by default and may be unavailable if the optional helper was not built.</para>
+<para>The helper only acts on a verified, stuck tray-proxy area belonging to your user. It waits for mouse-button and layout activity to settle, has a short timeout, and leaves unidentified areas alone. It does not restart services, move windows or remove other applications' tray icons.</para>
+<important><title>Try it only for this problem</title><para>This is a workaround for a particular tray-proxy problem, not a fix for every Plasma tray issue. Check the result in your own session and turn it off if it does not help. Native-tray warnings and normal rules do not depend on it.</para></important>
 </sect1>
-<sect1 id="tray-input-recovery"><title>Partially unclickable tray icons on Wayland</title>
-<para>Plasma draws SNI icons in its panel; an application cannot raise its individual icon above other windows or input containers. XEmbedSNIProxy forwards legacy X11 tray clicks through transparent containers. A stale input region in such a container can intercept clicks over a neighboring icon.</para>
-<para><guilabel>Recover stale XEmbed tray input (Wayland)</guilabel> is an optional workaround, off by default. While Minimize2Tray icons exist, it checks only verified, transparent proxy containers whose input region stays unchanged for at least one second. Mouse-button activity, geometry changes and normal click forwarding prevent recovery.</para>
-<para>The worker checks the X server's client PID against a same-user XEmbedSNIProxy process and rechecks the container before clearing its stale input region. It does not move windows, stop services or remove native tray registrations. A short process timeout protects KWin if the X server stalls. Builds without the optional XCB helper leave the option unavailable.</para>
-<important><title>A workaround, not an upstream repair</title><para>This cannot fix every Plasma tray-host or proxy bug. Unidentified containers are left untouched. Enable it only if you encounter this symptom and verify the result in your Wayland session. Native SNI warnings and rule handling do not depend on this option.</para></important>
-</sect1>
-<sect1 id="backups"><title>Exporting and importing configuration</title>
-<para><guibutton>View as text…</guibutton> displays read-only JSON, including pending and disabled rules. <guibutton>Export configuration…</guibutton> saves all rules, options and sorting to a JSON backup.</para>
+<sect1 id="backups"><title>Save or restore your configuration</title>
+<para>Choose <emphasis role="bold"><guibutton>Export configuration…</guibutton></emphasis> to save your rules, options and sorting, including pending edits. <emphasis role="bold"><guibutton>View as text…</guibutton></emphasis> lets you inspect the configuration without editing it.</para>
 <orderedlist>
-<listitem><para>Choose <guibutton>Import configuration…</guibutton> and select a backup.</para></listitem>
-<listitem><para>Select rules, options or both. Merge rules into the current list or replace them. Adding skips identical copies and repairs conflicting rule IDs.</para></listitem>
-<listitem><para>Review the pending result, then choose Apply or OK to save. Unselected items remain unchanged.</para></listitem>
+<listitem><para>Choose <emphasis role="bold"><guibutton>Import configuration…</guibutton></emphasis> and select your backup.</para></listitem>
+<listitem><para>Choose rules, options or both. You can add rules to the current list or replace it. Adding skips identical copies; importing options replaces the selected options and sorting.</para></listitem>
+<listitem><para>Review the result, then choose <emphasis role="bold"><guibutton>Apply</guibutton></emphasis> or <emphasis role="bold"><guibutton>OK</guibutton></emphasis>. Unselected parts stay unchanged. Cancel discards the import.</para></listitem>
 </orderedlist>
-<note><title>What a backup does not include</title>
-<para>Shortcuts and unrelated KWin settings are excluded. Imported icon paths must be available locally; the image files themselves are not embedded in the backup.</para>
-</note>
-<para>Older rule formats are migrated while preserving explicit behavior, with a backup made when saved. A creation date that was not recorded remains unknown. Invalid changes are reported, and runtime reload keeps the last valid configuration.</para>
-<para>Simultaneous saves are guarded. If another window has saved settings, reload rather than overwriting its changes.</para>
+<note><title>Keep icon files too</title><para>Backups store icon paths, not the images themselves. Keep those files available when moving to another machine. KDE shortcut assignments and unrelated KWin settings are not included.</para></note>
+<para>Older rule formats are converted when saved, with a backup of the previous rules. Invalid changes are reported; a runtime reload keeps the last valid configuration. If another settings window has saved first, reload rather than overwriting its changes.</para>
 </sect1>
-<sect1 id="restarts"><title>Disabling, restarting and updating</title>
-<para>Disabling the script restores managed windows and removes its tray items. KWin or Plasma restarts can temporarily interrupt tray availability.</para>
-<important><title>Native plugin updates need a fresh load</title>
-<para>After updating native code, a new KWin session may be needed. Live rule reload does <emphasis>not replace a library already loaded in KWin</emphasis>.</para>
-</important>
-<para>Build and installation instructions, distribution packages and project issue links are in the repository README.</para>
-</sect1>
+<sect1 id="restarts"><title>Disable, restart or update</title><para>Disabling the script restores its managed windows and removes its icons. A KWin or Plasma restart may briefly interrupt the tray.</para><important><title>After installing a new native plugin</title><para>Start a fresh Plasma session so KWin loads the updated library. Applying new rules takes effect immediately, but cannot replace native code that is already loaded.</para></important><para>For installation and distribution packages, see the project's README. For an unresolved problem, include your Plasma version, session type and steps to reproduce it in an issue report.</para></sect1>
+</chapter>
+<chapter id="identity-migration"><title>Move from Minimize2Tray</title>
+<para>When you first open settings or start the script, Windows2Tray copies the previous configuration if you do not already have Windows2Tray settings. It leaves the old configuration available and never overwrites existing new settings. You can also import a configuration exported by an earlier PhobosK release.</para>
+<para>An identified old PhobosK script is disabled and stopped before Windows2Tray handles windows. If stopping it cannot be confirmed, Windows2Tray stays inactive and logs the reason. Original upstream and unidentified installations are left unchanged, with a warning.</para>
+<warning><title>Use one tray manager at a time</title><para>Do not leave both scripts enabled. They can compete for windows and shortcuts or create duplicate icons. Old packages are not automatically removed when their origin cannot be distinguished safely; check their source before removing anything.</para></warning>
+<para>Enable <emphasis role="bold"><guilabel>KWin Windows2Tray</guilabel></emphasis> in KWin Scripts if needed. KDE keeps your existing shortcut assignments; check <link linkend="shortcuts">Shortcuts</link> if you want the new default. Start a fresh Plasma session after updating native plugins.</para>
+<para>PhobosK maintains Windows2Tray; Luis Bocanegra is the original author of Minimize2Tray. Questions, testing reports and bug reports are welcome at <ulink url="https://github.com/PhobosK/kwin-windows2tray/issues">the project issue tracker</ulink>.</para>
 </chapter>
 </book>

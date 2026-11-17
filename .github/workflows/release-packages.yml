@@ -4,7 +4,7 @@
 # Existing tag: dispatch on that tag using the VS Code task or gh --ref vX.Y.Z.
 # The tag input only verifies the selected ref; it cannot choose different source.
 # Publish: push a new vX.Y.Z tag, or dispatch on a tag with publish checked.
-name: Build Minimize2Tray packages
+name: Build KWin Windows2Tray packages
 
 on:
   push:
@@ -123,17 +123,17 @@ jobs:
           if [[ ! "$deb_version" =~ ^$core-[1-9][0-9]*$ || "${deb_version%%-*}" != "$version" ]]; then
             echo "::error::Debian changelog version $deb_version does not match $version."; exit 1
           fi
-          if ! grep -Fqx "%{!?release_version:%global release_version $version}" distro/rpm/kwin6-script-minimize2tray.spec; then
+          if ! grep -Fqx "%{!?release_version:%global release_version $version}" distro/rpm/kwin6-script-windows2tray.spec; then
             echo "::error::RPM spec default version does not match $version."; exit 1
           fi
           if ! grep -Fqx "pkgver=$version" distro/arch/PKGBUILD; then
             echo '::error::Arch PKGBUILD version does not match metadata.'; exit 1
           fi
-          test -s "distro/gentoo/kde-misc/kwin6-script-minimize2tray/kwin6-script-minimize2tray-$version.ebuild"
+          test -s "distro/gentoo/kde-misc/kwin6-script-windows2tray/kwin6-script-windows2tray-$version.ebuild"
           if [[ -n "$tag" && "$tag" != "v$version" ]]; then
             echo "::error::Tag $tag does not match v$version."; exit 1
           fi
-          for file in distro/prepare.py distro/arch/PKGBUILD distro/gentoo/metadata/layout.conf distro/gentoo/profiles/repo_name distro/gentoo/kde-misc/kwin6-script-minimize2tray/metadata.xml distro/debian/prepare.py distro/debian/control distro/debian/rules distro/debian/kwin6-script-minimize2tray.install distro/rpm/kwin6-script-minimize2tray.spec plugin/CMakeLists.txt; do
+          for file in distro/prepare.py distro/arch/PKGBUILD distro/gentoo/metadata/layout.conf distro/gentoo/profiles/repo_name distro/gentoo/kde-misc/kwin6-script-windows2tray/metadata.xml distro/debian/prepare.py distro/debian/control distro/debian/rules distro/debian/kwin6-script-windows2tray.install distro/rpm/kwin6-script-windows2tray.spec plugin/CMakeLists.txt; do
             test -s "$file" || { echo "::error::Missing packaging file: $file"; exit 1; }
           done
 
@@ -141,11 +141,11 @@ jobs:
           # Its top-level directory matches the archive layout expected by
           # the existing RPM %prep and Debian prepare.py scripts.
           if [[ -n "$tag" ]]; then source_suffix="$version"; else source_suffix="$source_sha"; fi
-          archive_name="kwin-minimize2tray-$source_suffix.tar.gz"
+          archive_name="kwin-windows2tray-$source_suffix.tar.gz"
           mkdir -p source
-          git archive --format=tar.gz --prefix="kwin-minimize2tray-$source_suffix/" HEAD -o "source/$archive_name"
+          git archive --format=tar.gz --prefix="kwin-windows2tray-$source_suffix/" HEAD -o "source/$archive_name"
           test -s "source/$archive_name"
-          tar -tzf "source/$archive_name" | grep -Fx "kwin-minimize2tray-$source_suffix/CMakeLists.txt" > /dev/null
+          tar -tzf "source/$archive_name" | grep -Fx "kwin-windows2tray-$source_suffix/CMakeLists.txt" > /dev/null
           archive_sha256="$(sha256sum "source/$archive_name" | cut -d ' ' -f 1)"
 
           {
@@ -193,7 +193,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          requirements="$(rpmspec -q --buildrequires distro/rpm/kwin6-script-minimize2tray.spec)"
+          requirements="$(rpmspec -q --buildrequires distro/rpm/kwin6-script-windows2tray.spec)"
           [[ -n "$requirements" ]]
           mapfile -t build_requires <<< "$requirements"
           zypper --non-interactive install --no-recommends "${build_requires[@]}"
@@ -218,24 +218,25 @@ jobs:
           topdir="$RUNNER_TEMP/rpmbuild"
           mkdir -p "$topdir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
           if [[ -n "$TAG" ]]; then
-            cp "_source/$ARCHIVE_NAME" "$topdir/SOURCES/kwin6-script-minimize2tray-PhobosK-$TAG.tar.gz"
+            cp "_source/$ARCHIVE_NAME" "$topdir/SOURCES/kwin6-script-windows2tray-PhobosK-$TAG.tar.gz"
             commit_args=()
           else
-            cp "_source/$ARCHIVE_NAME" "$topdir/SOURCES/kwin6-script-minimize2tray-PhobosK-$SHA.tar.gz"
+            cp "_source/$ARCHIVE_NAME" "$topdir/SOURCES/kwin6-script-windows2tray-PhobosK-$SHA.tar.gz"
             commit_args=(--define "commit $SHA")
           fi
-          rpmbuild -ba --define "_topdir $topdir" --define "release_version $VERSION" "${commit_args[@]}" distro/rpm/kwin6-script-minimize2tray.spec
+          rpmbuild -ba --define "_topdir $topdir" --define "release_version $VERSION" "${commit_args[@]}" distro/rpm/kwin6-script-windows2tray.spec
           mkdir -p dist
-          find "$topdir/RPMS" -type f -name "kwin6-script-minimize2tray-$VERSION-*.x86_64.rpm" -exec cp -v '{}' dist/ \;
+          find "$topdir/RPMS" -type f -name "kwin6-script-windows2tray-$VERSION-*.x86_64.rpm" -exec cp -v '{}' dist/ \;
           shopt -s nullglob
           rpms=(dist/*.x86_64.rpm)
           [[ ${#rpms[@]} -eq 1 ]] || { echo '::error::Exactly one RPM expected.'; exit 1; }
-          [[ "$(rpm -qp --qf '%{NAME}' "${rpms[0]}")" == 'kwin6-script-minimize2tray' ]]
+          [[ "$(rpm -qp --qf '%{NAME}' "${rpms[0]}")" == 'kwin6-script-windows2tray' ]]
           [[ "$(rpm -qp --qf '%{VERSION}' "${rpms[0]}")" == "$VERSION" ]]
           [[ "$(rpm -qp --qf '%{ARCH}' "${rpms[0]}")" == 'x86_64' ]]
-          rpm -qpl "${rpms[0]}" | grep -F 'kcm_minimize2tray.so'
+          rpm -qpl "${rpms[0]}" | grep -F 'kcm_windows2tray.so'
+          rpm -qpl "${rpms[0]}" | grep -F 'icons/hicolor/48x48/apps/io.github.phobosk.Windows2Tray.png'
           rpm -qpl "${rpms[0]}" | grep -F 'trayiconplugin.so'
-          rpm -qpl "${rpms[0]}" | grep -F 'com.github.luisbocanegra.minimize2tray/'
+          rpm -qpl "${rpms[0]}" | grep -F 'windows2tray/'
 
       - name: Upload RPM artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -307,19 +308,20 @@ jobs:
           echo "$ARCHIVE_SHA256  _source/$ARCHIVE_NAME" | sha256sum --check --strict
           if [[ -n "$TAG" ]]; then commit_args=(); else commit_args=(--commit "$SHA"); fi
           python3 distro/debian/prepare.py "$RUNNER_TEMP/deb-build" --archive "$GITHUB_WORKSPACE/_source/$ARCHIVE_NAME" "${commit_args[@]}"
-          cd "$RUNNER_TEMP/deb-build/kwin6-script-minimize2tray-$VERSION"
+          cd "$RUNNER_TEMP/deb-build/kwin6-script-windows2tray-$VERSION"
           mk-build-deps --install --remove --tool 'apt-get -y --no-install-recommends' debian/control
           dpkg-buildpackage -b -us -uc -j2
-          package="$RUNNER_TEMP/deb-build/kwin6-script-minimize2tray_${DEB_VERSION}_amd64.deb"
+          package="$RUNNER_TEMP/deb-build/kwin6-script-windows2tray_${DEB_VERSION}_amd64.deb"
           test -s "$package" || { echo "::error::Expected DEB not found: $package"; exit 1; }
-          [[ "$(dpkg-deb --field "$package" Package)" == 'kwin6-script-minimize2tray' ]]
+          [[ "$(dpkg-deb --field "$package" Package)" == 'kwin6-script-windows2tray' ]]
           [[ "$(dpkg-deb --field "$package" Version)" == "$DEB_VERSION" ]]
           [[ "$(dpkg-deb --field "$package" Architecture)" == 'amd64' ]]
-          dpkg-deb --contents "$package" | grep -F 'kcm_minimize2tray.so'
+          dpkg-deb --contents "$package" | grep -F 'kcm_windows2tray.so'
+          dpkg-deb --contents "$package" | grep -F 'icons/hicolor/48x48/apps/io.github.phobosk.Windows2Tray.png'
           dpkg-deb --contents "$package" | grep -F 'trayiconplugin.so'
-          dpkg-deb --contents "$package" | grep -F 'com.github.luisbocanegra.minimize2tray/'
+          dpkg-deb --contents "$package" | grep -F 'windows2tray/'
           mkdir -p "$GITHUB_WORKSPACE/dist"
-          cp -v "$package" "$GITHUB_WORKSPACE/dist/kwin6-script-minimize2tray_${DEB_VERSION}_${LABEL}_amd64.deb"
+          cp -v "$package" "$GITHUB_WORKSPACE/dist/kwin6-script-windows2tray_${DEB_VERSION}_${LABEL}_amd64.deb"
 
       - name: Upload distro-specific DEB artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -344,8 +346,8 @@ jobs:
           set -euo pipefail
           pacman -Syu --noconfirm --needed base-devel python cmake extra-cmake-modules ninja
           useradd --user-group --create-home builder
-          printf '%s\n' 'builder ALL=(root) NOPASSWD: /usr/bin/pacman' > /etc/sudoers.d/minimize2tray-builder
-          chmod 0440 /etc/sudoers.d/minimize2tray-builder
+          printf '%s\n' 'builder ALL=(root) NOPASSWD: /usr/bin/pacman' > /etc/sudoers.d/windows2tray-builder
+          chmod 0440 /etc/sudoers.d/windows2tray-builder
 
       - name: Download pinned source archive
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -375,15 +377,16 @@ jobs:
           runuser -u builder -- makepkg --syncdeps --noconfirm --cleanbuild
           runuser -u builder -- bash -c 'makepkg --printsrcinfo > .SRCINFO'
           shopt -s nullglob
-          packages=(kwin6-script-minimize2tray-"$VERSION"-*-x86_64.pkg.tar.zst)
+          packages=(kwin6-script-windows2tray-"$VERSION"-*-x86_64.pkg.tar.zst)
           [[ ${#packages[@]} -eq 1 && -s "${packages[0]}" ]]
-          [[ "$(pacman -Qp "${packages[0]}")" == "kwin6-script-minimize2tray $VERSION-"* ]]
-          pacman -Qlp "${packages[0]}" | grep -F 'kcm_minimize2tray.so'
+          [[ "$(pacman -Qp "${packages[0]}")" == "kwin6-script-windows2tray $VERSION-"* ]]
+          pacman -Qlp "${packages[0]}" | grep -F 'kcm_windows2tray.so'
+          pacman -Qlp "${packages[0]}" | grep -F 'icons/hicolor/48x48/apps/io.github.phobosk.Windows2Tray.png'
           pacman -Qlp "${packages[0]}" | grep -F 'trayiconplugin.so'
-          pacman -Qlp "${packages[0]}" | grep -F 'com.github.luisbocanegra.minimize2tray/'
+          pacman -Qlp "${packages[0]}" | grep -F 'windows2tray/'
           mkdir -p "$GITHUB_WORKSPACE/dist"
           cp "${packages[0]}" "$GITHUB_WORKSPACE/dist/"
-          tar -czf "$GITHUB_WORKSPACE/dist/kwin6-script-minimize2tray-$VERSION-archlinux-src.tar.gz" PKGBUILD .SRCINFO source-selection
+          tar -czf "$GITHUB_WORKSPACE/dist/kwin6-script-windows2tray-$VERSION-archlinux-src.tar.gz" PKGBUILD .SRCINFO source-selection
 
       - name: Upload Arch binary and source recipes
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -435,17 +438,17 @@ jobs:
           main-repo = gentoo
           [gentoo]
           location = /var/db/repos/gentoo
-          [minimize2tray]
+          [windows2tray]
           location = $work/package/overlay
           masters = gentoo"
           export DISTDIR="$work/package/distfiles"
-          recipe="$work/package/overlay/kde-misc/kwin6-script-minimize2tray/kwin6-script-minimize2tray-$VERSION.ebuild"
+          recipe="$work/package/overlay/kde-misc/kwin6-script-windows2tray/kwin6-script-windows2tray-$VERSION.ebuild"
           manifest="$(dirname "$recipe")/Manifest"
           cp "$manifest" "$work/expected-Manifest"
           ebuild --force "$recipe" manifest
           cmp "$manifest" "$work/expected-Manifest"
           mkdir -p dist
-          tar -czf "dist/kwin6-script-minimize2tray-$VERSION-gentoo-overlay.tar.gz" -C "$work/package" overlay source-selection
+          tar -czf "dist/kwin6-script-windows2tray-$VERSION-gentoo-overlay.tar.gz" -C "$work/package" overlay source-selection
 
       - name: Upload Gentoo source overlay
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -487,12 +490,12 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob dotglob
-          rpms=(release-assets/kwin6-script-minimize2tray-"$VERSION"-*.x86_64.rpm)
-          debian="release-assets/kwin6-script-minimize2tray_${DEB_VERSION}_debian13_amd64.deb"
-          ubuntu="release-assets/kwin6-script-minimize2tray_${DEB_VERSION}_ubuntu2604_amd64.deb"
-          arch=(release-assets/kwin6-script-minimize2tray-"$VERSION"-*-x86_64.pkg.tar.zst)
-          arch_source="release-assets/kwin6-script-minimize2tray-$VERSION-archlinux-src.tar.gz"
-          gentoo="release-assets/kwin6-script-minimize2tray-$VERSION-gentoo-overlay.tar.gz"
+          rpms=(release-assets/kwin6-script-windows2tray-"$VERSION"-*.x86_64.rpm)
+          debian="release-assets/kwin6-script-windows2tray_${DEB_VERSION}_debian13_amd64.deb"
+          ubuntu="release-assets/kwin6-script-windows2tray_${DEB_VERSION}_ubuntu2604_amd64.deb"
+          arch=(release-assets/kwin6-script-windows2tray-"$VERSION"-*-x86_64.pkg.tar.zst)
+          arch_source="release-assets/kwin6-script-windows2tray-$VERSION-archlinux-src.tar.gz"
+          gentoo="release-assets/kwin6-script-windows2tray-$VERSION-gentoo-overlay.tar.gz"
           source="release-assets/$ARCHIVE_NAME"
           assets=(release-assets/*)
           [[ ${#rpms[@]} -eq 1 && ${#arch[@]} -eq 1 && ${#assets[@]} -eq 7 ]] || { echo '::error::Missing/duplicate or unexpected distribution package.'; exit 1; }
@@ -518,5 +521,5 @@ jobs:
           fi
           current_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$RELEASE_TAG" --jq '.sha')"
           [[ "$current_sha" == "$SOURCE_SHA" ]] || { echo '::error::Tag changed during the build. Refusing to publish.'; exit 1; }
-          gh release create "$RELEASE_TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Minimize2Tray $RELEASE_TAG" --generate-notes
+          gh release create "$RELEASE_TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "KWin Windows2Tray $RELEASE_TAG" --generate-notes
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false

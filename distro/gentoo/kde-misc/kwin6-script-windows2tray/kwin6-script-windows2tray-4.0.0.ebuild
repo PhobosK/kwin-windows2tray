@@ -2,12 +2,12 @@
 
 EAPI=8
 
-inherit cmake multilib
+inherit cmake multilib xdg-utils
 
-DESCRIPTION="Minimize application windows to the tray in KDE Plasma 6 (PhobosK fork)"
-HOMEPAGE="https://github.com/PhobosK/kwin-minimize2tray"
-SRC_URI="${HOMEPAGE}/releases/download/v${PV}/kwin-minimize2tray-${PV}.tar.gz"
-S="${WORKDIR}/kwin-minimize2tray-${PV}"
+DESCRIPTION="Minimize application windows to the tray in KDE Plasma 6 (KWin Windows2Tray)"
+HOMEPAGE="https://github.com/PhobosK/kwin-windows2tray"
+SRC_URI="${HOMEPAGE}/releases/download/v${PV}/kwin-windows2tray-${PV}.tar.gz"
+S="${WORKDIR}/kwin-windows2tray-${PV}"
 
 LICENSE="GPL-3"
 SLOT="0"
@@ -62,7 +62,7 @@ src_configure() {
 		-DPACKAGE_SCRIPT="$(usex script-archive)"
 		-DBUILD_SESSION_TERMINATION="$(usex session-termination)"
 		-DCMAKE_EXPORT_COMPILE_COMMANDS=OFF
-		-DMINIMIZE2TRAY_VERSION="${PV}"
+		-DWINDOWS2TRAY_VERSION="${PV}"
 		-DKDE_INSTALL_QMLDIR="$(get_libdir)/qt6/qml"
 		-DKDE_INSTALL_PLUGINDIR="$(get_libdir)/qt6/plugins"
 	)
@@ -73,6 +73,14 @@ src_install() {
 	cmake_src_install
 	if use script-archive; then
 		insinto "/usr/share/${PN}"
-		doins "${BUILD_DIR}/kwin-minimize2tray-v${PV}.kwinscript"
+		doins "${BUILD_DIR}/kwin-windows2tray-v${PV}.kwinscript"
 	fi
+}
+
+pkg_postinst() {
+	xdg_icon_cache_update
+}
+
+pkg_postrm() {
+	xdg_icon_cache_update
 }

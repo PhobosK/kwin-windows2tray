@@ -13,6 +13,6 @@ foreach(language en bg)
         DEPENDS "${handbook}"
         VERBATIM)
     list(APPEND HANDBOOK_CACHES "${cache}")
-    install(FILES "${handbook}" "${cache}" DESTINATION "${KDE_INSTALL_DOCBUNDLEDIR}/${language}/kwin-minimize2tray")
+    install(FILES "${handbook}" "${cache}" DESTINATION "${KDE_INSTALL_DOCBUNDLEDIR}/${language}/kwin-windows2tray")
 endforeach()
-add_custom_target(minimize2tray-handbook ALL DEPENDS ${HANDBOOK_CACHES})
+add_custom_target(windows2tray-handbook ALL DEPENDS ${HANDBOOK_CACHES})

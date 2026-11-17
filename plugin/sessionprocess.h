@@ -12,5 +12,5 @@ class SessionProcess {
     virtual bool requestClose(QObject *window) const = 0;
 };
 
-#define SessionProcess_iid "com.github.luisbocanegra.minimize2tray.SessionProcess/2.0"
+#define SessionProcess_iid "io.github.phobosk.Windows2Tray.SessionProcess/2.0"
 Q_DECLARE_INTERFACE(SessionProcess, SessionProcess_iid)

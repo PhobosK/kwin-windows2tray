@@ -4,10 +4,10 @@
 #include <QJsonObject>
 #include <QLoggingCategory>
 #include <atomic>
-namespace Minimize2Tray {
+namespace Windows2Tray {
 inline std::atomic_bool debugLogging{false};
 inline QLoggingCategory &logCategory() {
-    static QLoggingCategory category("minimize2tray");
+    static QLoggingCategory category("windows2tray");
     return category;
 }
 inline void setDebugLogging(bool enabled) {
@@ -37,4 +37,4 @@ inline void log(QtMsgType level, const char *component, const char *operation, c
     else
         qCWarning(logCategory).noquote() << message;
 }
-} // namespace Minimize2Tray
+} // namespace Windows2Tray

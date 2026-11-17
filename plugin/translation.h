@@ -1,4 +1,4 @@
 #pragma once
-namespace Minimize2Tray {
+namespace Windows2Tray {
 void loadTranslations();
 }

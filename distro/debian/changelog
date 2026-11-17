@@ -1,3 +1,10 @@
+kwin6-script-windows2tray (4.0.0-1) unstable; urgency=medium
+
+  * Rename to KWin Windows2Tray with automatic legacy configuration import.
+  * Introduce the new identities, launcher and fork-only release packaging.
+
+ -- PhobosK <phobosk@fastmail.fm>  Tue, 17 Nov 2026 12:00:00 +0200
+
 kwin6-script-minimize2tray (3.1.0-1) unstable; urgency=medium
 
   * Restore tray Quit and safe logout handling with a matching KWin adapter.

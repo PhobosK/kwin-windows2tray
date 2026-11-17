@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=KWin Windows2Tray
+Name[bg]=KWin Windows2Tray
+GenericName=Window-to-tray settings
+GenericName[bg]=Настройки за прозорци в системната област
+Comment=Configure window rules and tray automation for KDE Plasma
+Comment[bg]=Настройване на правила за прозорци и автоматизация на системната област в KDE Plasma
+Exec=kcmshell6 --desktopfile io.github.phobosk.Windows2Tray kwin/effects/configs/kcm_windows2tray
+TryExec=kcmshell6
+Icon=io.github.phobosk.Windows2Tray
+Terminal=false
+Categories=Qt;KDE;Settings;DesktopSettings;
+X-DocPath=kwin-windows2tray/index.html

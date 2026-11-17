@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Resolve and prepare immutable Minimize2Tray sources without changing a checkout."""
+"""Resolve and prepare immutable Windows2Tray sources without changing a checkout."""
 
 import argparse
 import gzip
@@ -17,11 +17,13 @@ import urllib.parse
 import urllib.request
 
 if sys.version_info < (3, 12):
-    sys.exit("Minimize2Tray source preparation requires Python 3.12 or newer.")
+    sys.exit("Windows2Tray source preparation requires Python 3.12 or newer.")
 
 ROOT = Path(__file__).resolve().parent.parent
-OWNERS = {"fork": "PhobosK", "upstream": "luisbocanegra"}
-SCRIPT_ID = "com.github.luisbocanegra.minimize2tray"
+OWNER = "PhobosK"
+REPOSITORY = "kwin-windows2tray"
+SCRIPT_ID = "windows2tray"
+APPLICATION_ID = "io.github.phobosk.Windows2Tray"
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 CORE = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
@@ -77,7 +79,7 @@ class Redirects(urllib.request.HTTPRedirectHandler):
 
 def download(url, target, limit=MAX_DOWNLOAD):
     allowed_url(url)
-    headers = {"User-Agent": "kwin-minimize2tray-source-resolver"}
+    headers = {"User-Agent": "kwin-windows2tray-source-resolver"}
     if urllib.parse.urlsplit(url).hostname == "api.github.com":
         headers.update({"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2026-03-10"})
     request = urllib.request.Request(url, headers=headers)
@@ -92,17 +94,17 @@ def download(url, target, limit=MAX_DOWNLOAD):
         raise SourceError(f"Download failed for {url}: {error}. No release fallback was selected.") from error
 
 
-def api(owner, suffix):
-    with tempfile.TemporaryDirectory(prefix="minimize2tray-api-", dir="/tmp") as directory:
+def api(suffix):
+    with tempfile.TemporaryDirectory(prefix="windows2tray-api-", dir="/tmp") as directory:
         path = Path(directory) / "response.json"
-        download(f"https://api.github.com/repos/{owner}/kwin-minimize2tray/{suffix}", path, 8 * 1024 * 1024)
+        download(f"https://api.github.com/repos/{OWNER}/{REPOSITORY}/{suffix}", path, 8 * 1024 * 1024)
         return json.loads(path.read_bytes())
 
 
-def tags(owner):
+def tags():
     result = {}
     for page in range(1, 101):
-        entries = api(owner, f"tags?per_page=100&page={page}")
+        entries = api(f"tags?per_page=100&page={page}")
         require(isinstance(entries, list), "GitHub returned an invalid tag list.")
         for entry in entries:
             name, revision = entry["name"], entry["commit"]["sha"]
@@ -136,11 +138,9 @@ def choose_tag(available, selected=None, selected_version=None):
     return sorted(candidates, key=lambda tag: (not tag.startswith("v"), tag))[0]
 
 
-def local_version(work):
-    build = work / "version-build"
-    subprocess.run(["cmake", "-S", str(ROOT), "-B", str(build), "-DBUILD_PLUGIN=OFF", "-DINSTALL_SCRIPT=OFF"],
-                   check=True, stdout=sys.stderr)
-    return version(json.loads((build / "metadata.json").read_text())["KPlugin"]["Version"])
+def local_version():
+    # Unpublished checkout metadata belongs to this identity; an ancestral tag may predate the rename.
+    return version(json.loads((ROOT / "package/metadata.json").read_text())["KPlugin"]["Version"])
 
 
 def resolve(args, work):
@@ -154,24 +154,21 @@ def resolve(args, work):
         require(Path(args.lock).stat().st_size <= 65536, "Source lock exceeds 64 KiB.")
         data = json.loads(Path(args.lock).read_text())
         validate_lock(data)
-        require(not args.source or args.source == data["source"], "--source conflicts with the locked source.")
         require(not args.app_version, "A lock fixes the application version; --app-version cannot override it.")
         return data
-    selected_source = args.source or "fork"
-    owner = OWNERS[selected_source]
-    data = {"format": 1, "source": selected_source, "owner": owner, "mode": "local" if args.local else "tag",
+    data = {"format": 2, "source": "fork", "owner": OWNER, "repository": REPOSITORY,
+            "mode": "local" if args.local else "tag",
             "tag": None, "revision": None}
     if args.local:
-        require(selected_source == "fork", "--local uses this fork's checkout; it cannot select upstream.")
-        data["version"] = version(args.app_version) if args.app_version else local_version(work)
+        data["version"] = version(args.app_version) if args.app_version else local_version()
     elif args.revision:
         revision = args.revision.lower()
         require(SHA.fullmatch(revision), "--revision requires a full 40-digit commit SHA.")
         require(args.app_version, "A revision needs an explicit --app-version; no ancestral tag is guessed.")
-        require(api(owner, f"commits/{revision}").get("sha") == revision, "Commit is not available in the selected repository.")
+        require(api(f"commits/{revision}").get("sha") == revision, "Commit is not available in the selected repository.")
         data.update(mode="revision", revision=revision, version=version(args.app_version))
     else:
-        available = tags(owner)
+        available = tags()
         tag = choose_tag(available, valid_tag(args.tag) if args.tag else None,
                          version(args.version) if args.version else None)
         # Resolve once, then download only the commit archive, never the mutable tag URL.
@@ -182,13 +179,13 @@ def resolve(args, work):
 
 def resolve_remote(args, data, tag, expected_revision):
     # Recheck the exact ref, including annotated tags, after selecting its version.
-    ref = api(data["owner"], "git/ref/tags/" + urllib.parse.quote(tag, safe=""))["object"]
+    ref = api("git/ref/tags/" + urllib.parse.quote(tag, safe=""))["object"]
     for _ in range(8):
         require(isinstance(ref.get("sha"), str) and SHA.fullmatch(ref["sha"]), "Invalid Git object SHA.")
         if ref.get("type") == "commit":
             break
         require(ref.get("type") == "tag", "Tag does not identify a commit.")
-        ref = api(data["owner"], "git/tags/" + ref["sha"])["object"]
+        ref = api("git/tags/" + ref["sha"])["object"]
     else:
         raise SourceError("Annotated tag nesting exceeds the limit.")
     require(ref["sha"] == expected_revision, "Tag changed during discovery; retry.")
@@ -243,7 +240,8 @@ def extract(archive, target):
 def snapshot(target):
     target.mkdir()
     # Copy only build inputs, including unpublished edits; never copy .git, credentials or developer artifacts.
-    for name in ("CMakeLists.txt", "plugin", "package", "cmake", "handbook", "translations", "LICENSE", "README.md", "CONTRIBUTING.md"):
+    for name in ("CMakeLists.txt", "plugin", "package", "data", "cmake", "handbook", "translations",
+                 "LICENSE", "README.md", "CONTRIBUTING.md"):
         source = ROOT / name
         if not source.exists():
             continue
@@ -256,22 +254,34 @@ def snapshot(target):
     return target
 
 
+def application_icon_paths():
+    """Exact installed paths, shared by source checks and the staged-file allowlist."""
+    names = (APPLICATION_ID, APPLICATION_ID + "-monochrome-light", APPLICATION_ID + "-monochrome-dark")
+    return tuple(f"icons/hicolor/{size}x{size}{scale}/apps/{name}.png"
+                 for size in (16, 22, 24, 32, 48, 64, 128, 256, 512)
+                 for scale in ("", "@2") for name in names)
+
+
 def inspect_source(root):
-    for name in ("CMakeLists.txt", "plugin/CMakeLists.txt", "package/metadata.json", "LICENSE"):
-        require((root / name).is_file() and (root / name).resolve().is_relative_to(root.resolve()), f"Missing/unsafe source file: {name}")
+    required = ["CMakeLists.txt", "plugin/CMakeLists.txt", "package/metadata.json", "data/CMakeLists.txt",
+                "data/io.github.phobosk.Windows2Tray.desktop", "LICENSE"]
+    required.extend("data/" + path for path in application_icon_paths())
+    for name in required:
+        require((root / name).is_file() and (root / name).resolve().is_relative_to(root.resolve()),
+                f"Missing/unsafe source file: {name}")
     cmake = (root / "CMakeLists.txt").read_text()
     plugin = (root / "plugin/CMakeLists.txt").read_text()
-    require(json.loads((root / "package/metadata.json").read_text())["KPlugin"]["Id"] == SCRIPT_ID, "Unexpected script identity.")
+    require(json.loads((root / "package/metadata.json").read_text())["KPlugin"]["Id"] == SCRIPT_ID, "This source predates KWin Windows2Tray or has an unexpected identity; use --local for unpublished changes.")
     require("BUILD_PLUGIN" in cmake and "INSTALL_SCRIPT" in cmake, "Unsupported source build options.")
-    return {"version_option": "MINIMIZE2TRAY_VERSION" in cmake,
+    return {"version_option": "WINDOWS2TRAY_VERSION" in cmake,
             "kpackage": "kpackage_install_package" in cmake,
-            "kcm": bool(re.search(r"add_library\s*\(\s*kcm_minimize2tray\b", plugin))}
+            "kcm": bool(re.search(r"add_library\s*\(\s*kcm_windows2tray\b", plugin))}
 
 
 def archive_tree(root, output):
     with output.open("xb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", filename="", mtime=0) as zipped, tarfile.open(fileobj=zipped, mode="w") as stream:
         for path in [root, *sorted(root.rglob("*"))]:
-            name = "kwin-minimize2tray" + ("/" + path.relative_to(root).as_posix() if path != root else "")
+            name = "kwin-windows2tray" + ("/" + path.relative_to(root).as_posix() if path != root else "")
             info = stream.gettarinfo(str(path), arcname=name)
             info.uid = info.gid = info.mtime = 0
             info.uname = info.gname = ""
@@ -284,15 +294,15 @@ def archive_tree(root, output):
 
 
 def stem(data):
-    return f"kwin6-script-minimize2tray-{data['owner']}-{data['version']}-{data['source_id']}"
+    return f"kwin6-script-windows2tray-{data['owner']}-{data['version']}-{data['source_id']}"
 
 
 def validate_lock(data):
-    fields = {"format", "source", "owner", "mode", "tag", "revision", "version", "rpm_version", "source_id",
+    fields = {"format", "source", "owner", "repository", "mode", "tag", "revision", "version", "rpm_version", "source_id",
               "download_sha256", "capabilities", "archive", "archive_sha256"}
     require(isinstance(data, dict) and set(data) == fields and type(data.get("format")) is int and
-            data["format"] == 1 and data.get("source") in OWNERS, "Invalid source lock format.")
-    require(data.get("owner") == OWNERS[data["source"]] and data.get("mode") in {"tag", "revision", "local"}, "Invalid locked source identity.")
+            data["format"] == 2 and data.get("source") == "fork", "Invalid source lock format.")
+    require(data.get("owner") == OWNER and data.get("repository") == REPOSITORY and data.get("mode") in {"tag", "revision", "local"}, "Invalid locked source identity.")
     version(data["version"])
     require(data["rpm_version"] == rpm_version(data["version"]), "Inconsistent locked package version.")
     if data["mode"] == "local":
@@ -320,7 +330,7 @@ def prepare(args, work):
         require(archive.stat().st_size <= MAX_DOWNLOAD, "Source archive is too large.")
         require(digest(archive) == data["archive_sha256"], "Source archive checksum does not match the lock.")
         root = extract(archive, work / "extracted")
-        internal = json.loads((root / "minimize2tray-source.json").read_text())
+        internal = json.loads((root / "windows2tray-source.json").read_text())
         require(internal == {key: value for key, value in data.items() if key not in {"archive", "archive_sha256"}}, "Archive provenance does not match the lock.")
         require(inspect_source(root) == data["capabilities"], "Archive capabilities differ from the lock.")
         require(json.loads((root / "package/metadata.json").read_text())["KPlugin"]["Version"] == data["version"],
@@ -335,7 +345,7 @@ def prepare(args, work):
         data["download_sha256"] = None
     else:
         downloaded = work / "github.tar.gz"
-        download(f"https://github.com/{data['owner']}/kwin-minimize2tray/archive/{data['revision']}.tar.gz", downloaded)
+        download(f"https://github.com/{OWNER}/{REPOSITORY}/archive/{data['revision']}.tar.gz", downloaded)
         checksum = digest(downloaded)
         require(not args.lock or checksum == data["download_sha256"], "Downloaded bytes differ from the lock; use its matching --archive.")
         data["download_sha256"] = checksum
@@ -349,7 +359,7 @@ def prepare(args, work):
     metadata["KPlugin"]["Version"] = data["version"]
     metadata_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=4) + "\n")
     internal = {key: value for key, value in data.items() if key not in {"archive", "archive_sha256"}}
-    (root / "minimize2tray-source.json").write_text(json.dumps(internal, indent=2, sort_keys=True) + "\n")
+    (root / "windows2tray-source.json").write_text(json.dumps(internal, indent=2, sort_keys=True) + "\n")
     archive = work / (stem(data) + ".tar.gz")
     archive_tree(root, archive)
     checksum = digest(archive)
@@ -360,7 +370,6 @@ def prepare(args, work):
 
 
 def source_arguments(parser):
-    parser.add_argument("--source", choices=OWNERS, help="repository (default: fork)")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--version", help="select a release version, with or without a leading-v tag")
     selection.add_argument("--tag", help="select an exact tag")
@@ -389,7 +398,7 @@ def main():
     args = parser.parse_args()
     require(not args.archive or args.lock, "--archive requires --lock.")
     require(args.action == "resolve" or args.output, "prepare requires --output.")
-    with tempfile.TemporaryDirectory(prefix="minimize2tray-source-", dir="/tmp") as directory:
+    with tempfile.TemporaryDirectory(prefix="windows2tray-source-", dir="/tmp") as directory:
         work = Path(directory)
         if args.action == "resolve":
             data = resolve(args, work)
@@ -416,4 +425,4 @@ if __name__ == "__main__":
     try:
         main()
     except (SourceError, OSError, ValueError, KeyError, TypeError, tarfile.TarError, subprocess.CalledProcessError) as error:
-        sys.exit(f"minimize2tray source: {error}")
+        sys.exit(f"windows2tray source: {error}")

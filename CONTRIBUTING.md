@@ -1,8 +1,10 @@
-# Contributing
+# Contributing to KWin Windows2Tray
+
+Windows2Tray is developed and maintained by [PhobosK](https://github.com/PhobosK), based on Luis Bocanegra's [KWin Minimize2Tray](https://github.com/luisbocanegra/kwin-minimize2tray). Original credits and licensing must be preserved.
 
 ## Issues
 
-When contributing to this repository, please first discuss the change you wish to make with an issue.
+When contributing to this repository, please first discuss the change you wish to make with an issue in [this project](https://github.com/PhobosK/kwin-windows2tray/issues).
 
 - Ideas are a valuable source of contributions others can make
 - Problems show where this project is lacking

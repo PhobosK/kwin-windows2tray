@@ -1,19 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# Override the release with --define 'release_version 3.1.0'.
+# Override the release with --define 'release_version 4.0.0'.
 # To build a commit instead, also add --define 'commit FULL_SHA'.
-%{!?release_version:%global release_version 3.1.0}
+%{!?release_version:%global release_version 4.0.0}
 
 # Download the fixed archive when it is missing from SOURCES.
 %global _disable_source_fetch 0
 
-Name:           kwin6-script-minimize2tray
+Name:           kwin6-script-windows2tray
 Version:        %{release_version}
 # Bump Release when packaging another commit at the same version.
 Release:        0.phobosk
 Summary:        KDE Plasma 6 KWin script to minimize windows to the system tray
 License:        GPL-3.0-only
 Group:          System/GUI/KDE
-URL:            https://github.com/PhobosK/kwin-minimize2tray
+URL:            https://github.com/PhobosK/kwin-windows2tray
 %if 0%{?commit:1}
 Source0:        %{url}/archive/%{commit}.tar.gz#/%{name}-PhobosK-%{commit}.tar.gz
 %else
@@ -49,34 +49,43 @@ Requires:       kwin6 >= 6.0.0
 Requires:       plasma6-workspace >= 6.0.0
 
 %description
-Minimize2Tray is a KWin script with a native tray plugin and configuration
-module. This package builds the PhobosK fork for KDE Plasma 6.
+Windows2Tray is a KWin script with a native tray plugin and configuration
+module for KDE Plasma 6. Developed and maintained by PhobosK, based on
+Luis Bocanegra's KWin Minimize2Tray.
 
 %prep
 %if 0%{?commit:1}
-%setup -q -n kwin-minimize2tray-%{commit}
+%setup -q -n kwin-windows2tray-%{commit}
 %else
-%setup -q -n kwin-minimize2tray-%{version}
+%setup -q -n kwin-windows2tray-%{version}
 %endif
 
 %build
-%cmake -DBUILD_PLUGIN=ON -DINSTALL_SCRIPT=ON -DPACKAGE_SCRIPT=OFF -DMINIMIZE2TRAY_VERSION:STRING=%{version} -DKDE_INSTALL_QMLDIR:PATH=%{_libdir}/qt6/qml -DKDE_INSTALL_PLUGINDIR:PATH=%{_libdir}/qt6/plugins
+%cmake -DBUILD_PLUGIN=ON -DINSTALL_SCRIPT=ON -DPACKAGE_SCRIPT=OFF -DWINDOWS2TRAY_VERSION:STRING=%{version} -DKDE_INSTALL_QMLDIR:PATH=%{_libdir}/qt6/qml -DKDE_INSTALL_PLUGINDIR:PATH=%{_libdir}/qt6/plugins
 %cmake_build
 
 %install
 %cmake_install
 
 %files
+%{_datadir}/icons/hicolor/*/apps/io.github.phobosk.Windows2Tray.png
+%{_datadir}/icons/hicolor/*/apps/io.github.phobosk.Windows2Tray-monochrome-light.png
+%{_datadir}/icons/hicolor/*/apps/io.github.phobosk.Windows2Tray-monochrome-dark.png
+%{_datadir}/applications/io.github.phobosk.Windows2Tray.desktop
 %license LICENSE
 %doc README.md CONTRIBUTING.md
-%{_datadir}/doc/HTML/en/kwin-minimize2tray/
-%{_datadir}/doc/HTML/bg/kwin-minimize2tray/
-%{_datadir}/kwin-minimize2tray/translations/
-%{_datadir}/kwin/scripts/com.github.luisbocanegra.minimize2tray/
-%{_libdir}/qt6/qml/com/github/luisbocanegra/trayicon/
-%{_libdir}/qt6/plugins/kwin/effects/configs/kcm_minimize2tray.so
+%{_datadir}/doc/HTML/en/kwin-windows2tray/
+%{_datadir}/doc/HTML/bg/kwin-windows2tray/
+%{_datadir}/kwin-windows2tray/translations/
+%{_datadir}/kwin/scripts/windows2tray/
+%{_libdir}/qt6/qml/io/github/phobosk/windows2tray/
+%{_libdir}/qt6/plugins/kwin/effects/configs/kcm_windows2tray.so
 
 %changelog
+* Tue Nov 17 2026 PhobosK <phobosk@fastmail.fm> - 4.0.0-1
+- Rename to KWin Windows2Tray with automatic legacy configuration import.
+- Introduce the new identities, launcher and fork-only release packaging.
+
 * Sun Nov 15 2026 PhobosK <PhobosK@users.noreply.github.com> - 3.1.0-1
 - Restore tray Quit and safe logout handling with a matching KWin adapter.
 - Improve process checks, cleanup and runtime diagnostics.

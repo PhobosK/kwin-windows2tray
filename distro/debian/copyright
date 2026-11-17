@@ -1,7 +1,7 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: KWin Minimize2Tray (PhobosK fork)
-Upstream-Contact: https://github.com/PhobosK/kwin-minimize2tray/issues
-Source: https://github.com/PhobosK/kwin-minimize2tray
+Upstream-Name: KWin Windows2Tray
+Upstream-Contact: https://github.com/PhobosK/kwin-windows2tray/issues
+Source: https://github.com/PhobosK/kwin-windows2tray
 
 Files: *
 Copyright: Luis Bocanegra <luisbocanegra17b@gmail.com>

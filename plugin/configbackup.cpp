@@ -1,5 +1,6 @@
 #include "configbackup.h"
 #include "rules.h"
+#include "configmigration.h"
 
 #include <QCoreApplication>
 #include <QFile>
@@ -11,7 +12,7 @@
 #include <QUuid>
 #include <cmath>
 
-namespace Minimize2Tray {
+namespace Windows2Tray {
 
 bool mergeConfigurationRules(const QVariantList &current, const QVariantList &incoming, QVariantList &merged,
                              QString &error) {
@@ -37,7 +38,7 @@ bool mergeConfigurationRules(const QVariantList &current, const QVariantList &in
         if (contents.contains(key))
             continue;
         if (result.size() >= MaxRules) {
-            error = QCoreApplication::translate("Minimize2Tray", "Adding these rules would exceed the maximum of 1024 rules. Choose fewer rules or replace the "
+            error = QCoreApplication::translate("Windows2Tray", "Adding these rules would exceed the maximum of 1024 rules. Choose fewer rules or replace the "
                          "current rules.");
             return false;
         }
@@ -60,26 +61,27 @@ bool mergeConfigurationRules(const QVariantList &current, const QVariantList &in
 bool decodeConfigurationBackup(const QByteArray &json, ConfigurationBackup &backup, QString &error) {
     error.clear();
     if (json.size() > MaxConfigurationBackupBytes) {
-        error = QCoreApplication::translate("Minimize2Tray", "The configuration backup exceeds the 8 MiB size limit.");
+        error = QCoreApplication::translate("Windows2Tray", "The configuration backup exceeds the 8 MiB size limit.");
         return false;
     }
     QJsonParseError parseError;
     const auto doc = QJsonDocument::fromJson(json, &parseError);
     if (parseError.error != QJsonParseError::NoError) {
-        error = QCoreApplication::translate("Minimize2Tray", "The configuration backup is not valid JSON: ") + parseError.errorString();
+        error = QCoreApplication::translate("Windows2Tray", "The configuration backup is not valid JSON: ") + parseError.errorString();
         return false;
     }
     if (!doc.isObject()) {
-        error = QCoreApplication::translate("Minimize2Tray", "The configuration backup must be a JSON object.");
+        error = QCoreApplication::translate("Windows2Tray", "The configuration backup must be a JSON object.");
         return false;
     }
     const auto root = doc.object();
-    if (root.size() != 5 || root.value(QStringLiteral("format")) != QJsonValue(QString::fromLatin1(ScriptId)) ||
+    if (root.size() != 5 || (root.value(QStringLiteral("format")) != QJsonValue(QString::fromLatin1(ApplicationId)) &&
+                             root.value(QStringLiteral("format")) != QJsonValue(QString::fromLatin1(LegacyScriptId))) ||
         root.value(QStringLiteral("formatVersion")) != QJsonValue(1) ||
         !root.value(QStringLiteral("rules")).isObject() || !root.value(QStringLiteral("settings")).isObject() ||
         !QStringList{QStringLiteral("title"), QStringLiteral("newest"), QStringLiteral("oldest")}.contains(
             root.value(QStringLiteral("sortOrder")).toString())) {
-        error = QCoreApplication::translate("Minimize2Tray", "Unsupported Minimize2Tray configuration backup format or version.");
+        error = QCoreApplication::translate("Windows2Tray", "Unsupported Windows2Tray configuration backup format or version.");
         return false;
     }
     const auto settings = root.value(QStringLiteral("settings")).toObject();
@@ -89,7 +91,7 @@ bool decodeConfigurationBackup(const QByteArray &json, ConfigurationBackup &back
         QStringLiteral("startupDiagnostics"), QStringLiteral("recoverTrayInput")};
     for (auto it = settings.begin(); it != settings.end(); ++it) {
         if (!allowedSettings.contains(it.key())) {
-            error = QCoreApplication::translate("Minimize2Tray", "The configuration backup contains an unknown option.");
+            error = QCoreApplication::translate("Windows2Tray", "The configuration backup contains an unknown option.");
             return false;
         }
     }
@@ -103,7 +105,7 @@ bool decodeConfigurationBackup(const QByteArray &json, ConfigurationBackup &back
         !settings.value(QStringLiteral("hideOnMinimize")).isBool() ||
         !settings.value(QStringLiteral("debugEnabled")).isBool() || !limit.isDouble() || limit.toDouble() < 1 ||
         limit.toDouble() > 9999 || std::floor(limit.toDouble()) != limit.toDouble()) {
-        error = QCoreApplication::translate("Minimize2Tray", "The configuration backup has missing, unknown or invalid options.");
+        error = QCoreApplication::translate("Windows2Tray", "The configuration backup has missing, unknown or invalid options.");
         return false;
     }
     ConfigurationBackup result;
@@ -123,7 +125,7 @@ bool decodeConfigurationBackup(const QByteArray &json, ConfigurationBackup &back
 
 QByteArray encodeConfigurationBackup(const ConfigurationBackup &backup, QString &error) {
     const auto rules = QJsonDocument::fromJson(encodeRules(backup.rules).toUtf8()).object();
-    const QJsonObject root{{QStringLiteral("format"), QString::fromLatin1(ScriptId)},
+    const QJsonObject root{{QStringLiteral("format"), QString::fromLatin1(ApplicationId)},
                            {QStringLiteral("formatVersion"), 1},
                            {QStringLiteral("rules"), rules},
                            {QStringLiteral("settings"), QJsonObject::fromVariantMap(backup.settings)},
@@ -136,18 +138,18 @@ QByteArray encodeConfigurationBackup(const ConfigurationBackup &backup, QString 
 bool readConfigurationBackup(const QString &path, ConfigurationBackup &backup, QString &error) {
     error.clear();
     if (!QFileInfo(path).isFile()) {
-        error = QCoreApplication::translate("Minimize2Tray", "Select a regular configuration backup file.");
+        error = QCoreApplication::translate("Windows2Tray", "Select a regular configuration backup file.");
         return false;
     }
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
-        error = QCoreApplication::translate("Minimize2Tray", "Could not open the configuration backup: ") + file.errorString();
+        error = QCoreApplication::translate("Windows2Tray", "Could not open the configuration backup: ") + file.errorString();
         return false;
     }
     // Bound the read even if the file grows after selection.
     const auto bytes = file.read(MaxConfigurationBackupBytes + 1);
     if (file.error() != QFileDevice::NoError) {
-        error = QCoreApplication::translate("Minimize2Tray", "Could not read the configuration backup: ") + file.errorString();
+        error = QCoreApplication::translate("Windows2Tray", "Could not read the configuration backup: ") + file.errorString();
         return false;
     }
     return decodeConfigurationBackup(bytes, backup, error);
@@ -160,9 +162,9 @@ bool writeConfigurationBackup(const QString &path, const QByteArray &json, QStri
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly) || !file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner) ||
         file.write(json) != json.size() || !file.commit()) {
-        error = QCoreApplication::translate("Minimize2Tray", "Could not export the configuration: ") + file.errorString();
+        error = QCoreApplication::translate("Windows2Tray", "Could not export the configuration: ") + file.errorString();
         return false;
     }
     return true;
 }
-} // namespace Minimize2Tray
+} // namespace Windows2Tray

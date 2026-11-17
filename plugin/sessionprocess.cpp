@@ -66,7 +66,7 @@ class NativeSessionProcess : public QObject, public SessionProcess {
         auto client = window->surface()->client();
         if (!client || client->tearingDown())
             return -1;
-        return Minimize2Tray::openPeerProcess(wl_client_get_fd(client->client()));
+        return Windows2Tray::openPeerProcess(wl_client_get_fd(client->client()));
 #endif
         return -1;
     }

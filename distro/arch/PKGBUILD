@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Run distro/prepare.py arch OUTPUT first to fill the verified source checksum.
-pkgname=kwin6-script-minimize2tray
-pkgver=3.1.0
+pkgname=kwin6-script-windows2tray
+pkgver=4.0.0
 pkgrel=1
-pkgdesc='Minimize application windows to the tray in KDE Plasma 6 (PhobosK fork)'
+pkgdesc='Minimize application windows to the tray in KDE Plasma 6 (KWin Windows2Tray)'
 arch=('x86_64')
-url='https://github.com/PhobosK/kwin-minimize2tray'
+url='https://github.com/PhobosK/kwin-windows2tray'
 license=('GPL-3.0-only')
 depends=('libgcc' 'libstdc++' 'glibc' 'qt6-base>=6.6' 'qt6-declarative>=6.6'
          'ki18n>=6.0' 'kcolorscheme>=6.0' 'libxcb' 'kconfig>=6.0' 'kcoreaddons>=6.0' 'kcmutils>=6.0' 'kservice>=6.0'
@@ -13,8 +13,8 @@ depends=('libgcc' 'libstdc++' 'glibc' 'qt6-base>=6.6' 'qt6-declarative>=6.6'
          'kwin>=6.0' 'plasma-workspace>=6.0' 'khelpcenter')
 makedepends=('qt6-tools>=6.6' 'pkgconf' 'kdoctools>=6.0' 'cmake>=3.19' 'extra-cmake-modules>=6.0' 'ninja'
              'linux-api-headers>=6.13' 'vulkan-headers')
-_source_name="kwin-minimize2tray-${pkgver}.tar.gz"
-_source_dir="kwin-minimize2tray-${pkgver}"
+_source_name="kwin-windows2tray-${pkgver}.tar.gz"
+_source_dir="kwin-windows2tray-${pkgver}"
 _source_sha256=''
 source=("${_source_name}::${url}/releases/download/v${pkgver}/${_source_name}")
 sha256sums=("${_source_sha256}")
@@ -36,7 +36,7 @@ build() {
         -DPACKAGE_SCRIPT=OFF \
         -DBUILD_SESSION_TERMINATION=ON \
         -DCMAKE_EXPORT_COMPILE_COMMANDS=OFF \
-        -DMINIMIZE2TRAY_VERSION="${pkgver}"
+        -DWINDOWS2TRAY_VERSION="${pkgver}"
     cmake --build build
 }
 

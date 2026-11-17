@@ -20,13 +20,16 @@ class NativeTrayMonitor;
 
 class ScriptConfig : public QObject, protected QDBusContext {
     Q_OBJECT
-    Q_CLASSINFO("D-Bus Interface", "com.github.luisbocanegra.Minimize2Tray")
+    Q_CLASSINFO("D-Bus Interface", "io.github.phobosk.Windows2Tray")
     Q_PROPERTY(QVariantMap values READ values NOTIFY valuesChanged)
+    Q_PROPERTY(bool ready READ ready NOTIFY readyChanged)
 
   public:
     explicit ScriptConfig(QObject *parent = nullptr);
     ~ScriptConfig() override;
     QVariantMap values() const { return m_values; }
+    bool ready() const { return m_ready; }
+    Q_INVOKABLE void prepareRuntime();
     // Monotonic deadlines for bounded startup protection, unaffected by wall-clock changes.
     Q_INVOKABLE qint64 monotonicMilliseconds() const { return m_elapsed.elapsed(); }
     Q_INVOKABLE bool requestWindowClose(QObject *window);
@@ -49,6 +52,7 @@ class ScriptConfig : public QObject, protected QDBusContext {
     Q_SCRIPTABLE bool applyAutomaticRule(const QString &windowId, const QString &ruleId);
 
   signals:
+    void readyChanged();
     void sessionClosing();
     void valuesChanged();
     void reconciliationRequested();
@@ -58,6 +62,8 @@ class ScriptConfig : public QObject, protected QDBusContext {
 
   private:
     void reload();
+    void checkLegacyScript(int attempts);
+    void finishPreparation(const QString &error = {});
     SessionProcess *loadProcessAdapter(QString &error);
     std::unique_ptr<QPluginLoader> m_processAdapter;
     void finishWindowDetection();
@@ -86,6 +92,9 @@ class ScriptConfig : public QObject, protected QDBusContext {
     QString m_error;
     QString m_rulesSource;
     bool m_hasRulesSource = false;
+    bool m_ready = false;
+    bool m_runtimeRequested = false;
+    bool m_preparing = false;
     bool m_registered = false;
     bool m_configRequestPending = false;
 };

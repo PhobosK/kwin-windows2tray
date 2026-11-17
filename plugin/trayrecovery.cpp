@@ -222,6 +222,6 @@ int main(int argc, char **argv) {
     }
     xcb_flush(c);
     if (repaired)
-        printf("Minimize2Tray: recovered %u stale XEmbed input regions\n", repaired);
+        printf("Windows2Tray: recovered %u stale XEmbed input regions\n", repaired);
     return 0;
 }

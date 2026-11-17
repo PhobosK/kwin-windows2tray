@@ -1,5 +1,6 @@
 #include "applicationidentity.h"
 #include "configbackup.h"
+#include "configmigration.h"
 #include "kwinruntime.h"
 #include "logging.h"
 #include "nativetray.h"
@@ -73,7 +74,7 @@
 #include <functional>
 #include <memory>
 
-using namespace Minimize2Tray;
+using namespace Windows2Tray;
 
 namespace {
 template <typename Handler> void whenFinished(QDBusPendingCallWatcher *watcher, QObject *context, Handler handler) {
@@ -145,7 +146,7 @@ void restoreGeometryLater(QWidget *window, const KConfigGroup &state) {
 }
 
 void rememberDialog(QDialog *dialog, const QString &name, const QSize &size) {
-    dialog->setWindowRole(QStringLiteral("minimize2tray-") + name);
+    dialog->setWindowRole(QStringLiteral("windows2tray-") + name);
     dialog->setMinimumSize(580, 420);
     const auto available =
         (dialog->screen()->availableGeometry().size() - QSize(32, 64)).expandedTo(dialog->minimumSize());
@@ -565,8 +566,8 @@ class WindowPicker : public QObject {
 
   private:
     QDBusMessage runtimeCall(const QString &method) const {
-        auto call = QDBusMessage::createMethodCall(QStringLiteral("org.kde.KWin"), QStringLiteral("/Minimize2Tray"),
-                                                   QStringLiteral("com.github.luisbocanegra.Minimize2Tray"), method);
+        auto call = QDBusMessage::createMethodCall(QStringLiteral("org.kde.KWin"), QStringLiteral("/Windows2Tray"),
+                                                   QStringLiteral("io.github.phobosk.Windows2Tray"), method);
         call.setArguments({token});
         return call;
     }
@@ -598,7 +599,7 @@ class WindowPicker : public QObject {
 };
 
 void openHandbook(const QString &page) {
-    QDesktopServices::openUrl(QUrl(QStringLiteral("help:/kwin-minimize2tray/") + page + QStringLiteral(".html")));
+    QDesktopServices::openUrl(QUrl(QStringLiteral("help:/kwin-windows2tray/") + page + QStringLiteral(".html")));
 }
 
 class InfoIcon final : public QWidget {
@@ -654,7 +655,7 @@ class RuleDialog : public QDialog {
   public:
     RuleDialog(const QVariantMap &rule, QWidget *parent) : QDialog(parent), m_rule(rule) {
         setObjectName(QStringLiteral("ruleEditor"));
-        setWindowTitle(tr("Edit Rule — Minimize to Tray"));
+        setWindowTitle(tr("Edit Rule — KWin Windows2Tray"));
         setWindowModality(Qt::WindowModal);
         rememberDialog(this, QStringLiteral("rule-editor"), QSize(1000, 900));
         auto dialogLayout = new QVBoxLayout(this);
@@ -763,7 +764,7 @@ class RuleDialog : public QDialog {
                            "and XWayland windows, are "
                            "left alone. Cancelling logout cannot restore a terminated application.")));
         actions->addRow(QString(), withInfo(m_quitOnLogout));
-#if !MINIMIZE2TRAY_HAS_SESSION_PROCESS
+#if !WINDOWS2TRAY_HAS_SESSION_PROCESS
         // Preserve imported settings, but still allow disabling an existing opt-in.
         m_quitOnLogout->setEnabled(m_quitOnLogout->isChecked());
         connect(m_quitOnLogout, &QCheckBox::toggled, this, [this](bool enabled) {
@@ -956,8 +957,8 @@ class RuleDialog : public QDialog {
             auto updateEnabled = [use, op, value, key, normalPalette]() {
                 op->setEnabled(use->isChecked());
                 const bool remembered = !use->isChecked() && !value->text().isEmpty() &&
-                    !value->property("minimize2traySuggestion").toBool();
-                value->setEnabled(use->isChecked() || remembered || value->property("minimize2traySuggestion").toBool());
+                    !value->property("windows2traySuggestion").toBool();
+                value->setEnabled(use->isChecked() || remembered || value->property("windows2traySuggestion").toBool());
                 value->setReadOnly(!use->isChecked());
                 auto colors = normalPalette;
                 if (remembered) {
@@ -969,18 +970,18 @@ class RuleDialog : public QDialog {
                     colors.setColor(QPalette::Text, faded);
                     value->setToolTip(toolTipText(tr("Last user-selected value. This property is not in use and does not affect matching. "
                         "The value may be outdated or unsuitable; verify it before enabling Use.") + QLatin1Char('\n') + fieldToolTip(key)));
-                } else if (!value->property("minimize2traySuggestion").toBool()) {
+                } else if (!value->property("windows2traySuggestion").toBool()) {
                     value->setToolTip(toolTipText(fieldToolTip(key)));
                 }
-                if (!value->property("minimize2traySuggestion").toBool()) value->setPalette(colors);
+                if (!value->property("windows2traySuggestion").toBool()) value->setPalette(colors);
             };
             connect(value, &QLineEdit::textChanged, this, updateEnabled);
             updateEnabled();
             connect(use, &QCheckBox::toggled, this, updateEnabled);
             connect(use, &QCheckBox::toggled, this,
                     [use, value, key, help = use->toolTip(), palette = value->palette()](bool checked) {
-                        if (checked && value->property("minimize2traySuggestion").toBool()) {
-                            value->setProperty("minimize2traySuggestion", false);
+                        if (checked && value->property("windows2traySuggestion").toBool()) {
+                            value->setProperty("windows2traySuggestion", false);
                             value->setPalette(palette);
                             value->setToolTip(toolTipText(fieldToolTip(key)));
                             use->setToolTip(help);
@@ -1017,6 +1018,21 @@ class RuleDialog : public QDialog {
         m_preview->header()->setSectionResizeMode(0, QHeaderView::Stretch);
         m_preview->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
         outer->addWidget(m_preview, 1);
+        const auto legacy = legacyInstallation();
+        if (legacy == LegacyInstallation::Upstream || legacy == LegacyInstallation::Unknown) {
+            auto warning = plainLabel(tr("An original or unidentified Minimize2Tray installation was found and has been left unchanged. "
+                                        "Running both scripts can cause duplicate tray icons or conflicting shortcuts and rules. "
+                                        "Disable one script before using the other."));
+            warning->setWordWrap(true);
+            warning->setAutoFillBackground(true);
+            auto palette = warning->palette();
+            const KColorScheme colors(QPalette::Active, KColorScheme::View);
+            palette.setColor(QPalette::Window, colors.background(KColorScheme::NeutralBackground).color());
+            palette.setColor(QPalette::WindowText, colors.foreground(KColorScheme::NormalText).color());
+            warning->setPalette(palette);
+            warning->setMargin(8);
+            outer->addWidget(warning);
+        }
         m_error = plainLabel(QString());
         m_error->hide();
         m_error->setObjectName(QStringLiteral("ruleError"));
@@ -1091,7 +1107,7 @@ class RuleDialog : public QDialog {
                 value = desktopIdentity(value);
             if (it.key() == QLatin1String("legacyClass") || value.isEmpty() || value.size() > 1024)
                 continue;
-            it->value->setProperty("minimize2traySuggestion", true);
+            it->value->setProperty("windows2traySuggestion", true);
             it->value->setText(value);
             it->value->setEnabled(true);
             auto palette = it->value->palette();
@@ -1129,7 +1145,7 @@ class RuleDialog : public QDialog {
         QVariantMap inactive;
         for (auto it = m_conditions.begin(); it != m_conditions.end(); ++it) {
             if (!it->use->isChecked() && !it->value->text().trimmed().isEmpty() &&
-                !it->value->property("minimize2traySuggestion").toBool())
+                !it->value->property("windows2traySuggestion").toBool())
                 inactive[it.key()] = QVariantMap{{QStringLiteral("operator"), it->op->currentData()}, {QStringLiteral("value"), it->value->text()}};
             if (it->use->isChecked())
                 match[it.key()] = QVariantMap{{QStringLiteral("operator"), it->op->currentData()},
@@ -1201,11 +1217,11 @@ class RuleDialog : public QDialog {
                 }
                 const auto info = reply.value();
                 if (info.isEmpty() || protectedWindow(info)) {
-                    setMessage(m_error, tr("Minimize2Tray and its configuration hosts cannot be targeted. Select an "
+                    setMessage(m_error, tr("Windows2Tray and its configuration hosts cannot be targeted. Select an "
                                            "application window."));
                     return;
                 }
-                if (Minimize2Tray::windowType(info) == QLatin1String("other")) {
+                if (Windows2Tray::windowType(info) == QLatin1String("other")) {
                     setMessage(m_error, tr("This is a protected system window. Select a normal application window."));
                     return;
                 }
@@ -1218,8 +1234,8 @@ class RuleDialog : public QDialog {
         if (m_previewPending)
             return;
         m_previewPending = true;
-        auto message = QDBusMessage::createMethodCall(QStringLiteral("org.kde.KWin"), QStringLiteral("/Minimize2Tray"),
-                                                      QStringLiteral("com.github.luisbocanegra.Minimize2Tray"),
+        auto message = QDBusMessage::createMethodCall(QStringLiteral("org.kde.KWin"), QStringLiteral("/Windows2Tray"),
+                                                      QStringLiteral("io.github.phobosk.Windows2Tray"),
                                                       QStringLiteral("windows"));
         auto watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(message, 3000), this);
         whenFinished(watcher, this, [this](QDBusPendingCallWatcher *watcher) {
@@ -1227,7 +1243,7 @@ class RuleDialog : public QDialog {
             watcher->deleteLater();
             m_previewPending = false;
             if (reply.isError()) {
-                m_previewNote = tr("Enable Minimize2Tray to preview open windows. Detection still works while the "
+                m_previewNote = tr("Enable Windows2Tray to preview open windows. Detection still works while the "
                                    "script is disabled.");
             } else {
                 m_windows.clear();
@@ -1273,7 +1289,7 @@ class RuleDialog : public QDialog {
                                                         reason.isEmpty() ? tr("Matches") : reason});
             const bool unsafe = protectedWindow(info) || (info.contains(QStringLiteral("minimizable")) &&
                 (!info.value(QStringLiteral("minimizable")).toBool() || info.value(QStringLiteral("modal")).toBool() ||
-                 info.value(QStringLiteral("specialWindow")).toBool() || Minimize2Tray::windowType(info) == QLatin1String("other")));
+                 info.value(QStringLiteral("specialWindow")).toBool() || Windows2Tray::windowType(info) == QLatin1String("other")));
             if (reason.isEmpty() || unsafe) {
                 const KColorScheme colors(QPalette::Active);
                 auto font = item->font(0);
@@ -1288,7 +1304,7 @@ class RuleDialog : public QDialog {
         }
         nativeApps.removeDuplicates();
         setMessage(m_nativeWarning, nativeApps.isEmpty() ? QString() : tr("A native tray icon is already active for: %1. "
-            "Disable the application's native tray in its own settings if you want Minimize2Tray to be the sole tray manager. "
+            "Disable the application's native tray in its own settings if you want Windows2Tray to be the sole tray manager. "
             "Alternatively, enable the optional native-tray skip for this rule.").arg(nativeApps.mid(0,8).join(QStringLiteral(", "))));
         if (!m_previewNote.isEmpty())
             new QTreeWidgetItem(m_preview, {m_previewNote, QString()});
@@ -1307,14 +1323,14 @@ class RuleDialog : public QDialog {
         auto info = matchingProperties(selectedInfo);
         info[QStringLiteral("desktopFile")] = desktopIdentity(info.value(QStringLiteral("desktopFile")).toString());
         if (info.isEmpty() || protectedWindow(info)) {
-            setMessage(m_error, tr("Minimize2Tray and its configuration hosts cannot be targeted."));
+            setMessage(m_error, tr("Windows2Tray and its configuration hosts cannot be targeted."));
             return;
         }
         auto dialog = new QDialog(this);
         dialog->setObjectName(QStringLiteral("propertyChooser"));
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         dialog->setWindowModality(Qt::WindowModal);
-        dialog->setWindowTitle(tr("Detected Window — Minimize to Tray"));
+        dialog->setWindowTitle(tr("Detected Window — KWin Windows2Tray"));
         rememberDialog(dialog, QStringLiteral("detected-properties"), QSize(850, 620));
         auto layout = new QVBoxLayout(dialog);
         layout->setContentsMargins(20, 18, 20, 16);
@@ -1343,7 +1359,7 @@ class RuleDialog : public QDialog {
                 identitySelected = true;
         }
         auto typeItem =
-            new QTreeWidgetItem(properties, {QString(), tr("Window type"), Minimize2Tray::windowType(info)});
+            new QTreeWidgetItem(properties, {QString(), tr("Window type"), Windows2Tray::windowType(info)});
         typeItem->setData(0, Qt::UserRole, QStringLiteral("type"));
         typeItem->setCheckState(0, Qt::Checked);
         for (int column = 0; column < 3; ++column)
@@ -1402,7 +1418,7 @@ class RuleDialog : public QDialog {
             int typeIndex = 3;
             if (selected.contains(QStringLiteral("type"))) {
                 for (int i = 0; i < m_type->count(); ++i)
-                    if (m_type->itemData(i).toStringList() == QStringList{Minimize2Tray::windowType(info)})
+                    if (m_type->itemData(i).toStringList() == QStringList{Windows2Tray::windowType(info)})
                         typeIndex = i;
             }
             m_type->setCurrentIndex(typeIndex);
@@ -1452,13 +1468,17 @@ class RuleDialog : public QDialog {
 };
 } // namespace
 
-class Minimize2TrayConfig : public KCModule {
+class Windows2TrayConfig : public KCModule {
     Q_OBJECT
-    Q_CLASSINFO("D-Bus Interface", "com.github.luisbocanegra.Minimize2Tray.Configuration")
+    Q_CLASSINFO("D-Bus Interface", "io.github.phobosk.Windows2Tray.Configuration")
   public:
-    Minimize2TrayConfig(QObject *parent, const KPluginMetaData &data, const QVariantList &args)
+    Windows2TrayConfig(QObject *parent, const KPluginMetaData &data, const QVariantList &args)
         : KCModule(parent, data), m_config(QStringLiteral("kwinrc")) {
-        Minimize2Tray::loadTranslations();
+        Windows2Tray::loadTranslations();
+        // Brand this module and its child dialogs without changing the host application.
+        widget()->setWindowIcon(QIcon::fromTheme(QString::fromLatin1(ApplicationId)));
+        QString migrationError;
+        migrateConfiguration(m_config, migrationError);
         setButtons(Help | Apply | Default);
         auto outer = new QVBoxLayout(widget());
         outer->setContentsMargins(16, 16, 16, 16);
@@ -1474,7 +1494,7 @@ class Minimize2TrayConfig : public KCModule {
         outer->addWidget(reload);
         reload->hide();
         m_reload = reload;
-        connect(reload, &QPushButton::clicked, this, &Minimize2TrayConfig::load);
+        connect(reload, &QPushButton::clicked, this, &Windows2TrayConfig::load);
         m_tabs = new QTabWidget;
         m_tabs->setObjectName(QStringLiteral("configTabs"));
         outer->addWidget(m_tabs, 1);
@@ -1617,16 +1637,16 @@ class Minimize2TrayConfig : public KCModule {
         });
         m_recoverInput = new QCheckBox(tr("Recover stale XEmbed tray input (Wayland)"));
         m_recoverInput->setObjectName(QStringLiteral("recoverTrayInput"));
-        m_recoverInput->setToolTip(toolTipText(tr("Off by default. While Minimize2Tray icons exist, check verified XEmbedSNIProxy containers for input regions stuck for at least one second. "
+        m_recoverInput->setToolTip(toolTipText(tr("Off by default. While Windows2Tray icons exist, check verified XEmbedSNIProxy containers for input regions stuck for at least one second. "
             "Clear only those stale regions when no mouse button is held. No services are restarted and native tray registrations are preserved. "
             "Requires the optional XCB recovery helper; unidentified containers are left untouched.")));
         advancedLayout->addWidget(m_recoverInput);
-#if !MINIMIZE2TRAY_HAS_TRAY_RECOVERY
+#if !WINDOWS2TRAY_HAS_TRAY_RECOVERY
         // Permit disabling a previously saved option even when this build has no helper.
         connect(m_recoverInput, &QCheckBox::toggled, m_recoverInput, &QWidget::setEnabled);
         advancedLayout->addWidget(plainLabel(tr("Tray input recovery is unavailable in this build. No proxy windows will be changed.")));
 #endif
-        advancedLayout->addWidget(plainLabel(tr("Minimize2Tray, System Settings, configuration hosts, modal dialogs "
+        advancedLayout->addWidget(plainLabel(tr("Windows2Tray, System Settings, configuration hosts, modal dialogs "
                                                 "and system surfaces are protected from hiding.")));
         advancedLayout->addStretch();
         m_tabs->addTab(advancedPage, QIcon::fromTheme(QStringLiteral("configure")), tr("Advanced"));
@@ -1634,7 +1654,7 @@ class Minimize2TrayConfig : public KCModule {
         auto import = makeButton(tr("Import configuration…"), QStringLiteral("document-import"));
         import->setObjectName(QStringLiteral("importConfiguration"));
         import->setToolTip(
-            toolTipText(tr("Choose rules, options or both from a Minimize2Tray backup. Review before Apply or OK.")));
+            toolTipText(tr("Choose rules, options or both from a Windows2Tray backup. Review before Apply or OK.")));
         auto exportConfig = makeButton(tr("Export configuration…"), QStringLiteral("document-export"));
         exportConfig->setObjectName(QStringLiteral("exportConfiguration"));
         exportConfig->setToolTip(toolTipText(tr("Back up all rules, options and sorting, including pending edits.")));
@@ -1643,17 +1663,17 @@ class Minimize2TrayConfig : public KCModule {
         backupActions->addStretch();
         outer->addLayout(backupActions);
         outer->addWidget(plainLabel(tr("Changes take effect after Apply or OK.")));
-        connect(import, &QPushButton::clicked, this, &Minimize2TrayConfig::importConfiguration);
+        connect(import, &QPushButton::clicked, this, &Windows2TrayConfig::importConfiguration);
         connect(exportConfig, &QPushButton::clicked, this, [this]() { exportConfiguration(widget(), m_error); });
-        connect(add, &QPushButton::clicked, this, &Minimize2TrayConfig::addRule);
-        connect(text, &QPushButton::clicked, this, &Minimize2TrayConfig::showText);
+        connect(add, &QPushButton::clicked, this, &Windows2TrayConfig::addRule);
+        connect(text, &QPushButton::clicked, this, &Windows2TrayConfig::showText);
         connect(m_search, &QLineEdit::textChanged, m_proxy, &QSortFilterProxyModel::setFilterFixedString);
-        connect(m_search, &QLineEdit::textChanged, this, &Minimize2TrayConfig::updateCounts);
-        connect(m_model, &QAbstractItemModel::dataChanged, this, &Minimize2TrayConfig::changed);
-        connect(m_model, &QAbstractItemModel::rowsInserted, this, &Minimize2TrayConfig::changed);
-        connect(m_model, &QAbstractItemModel::rowsRemoved, this, &Minimize2TrayConfig::changed);
-        connect(delegate, &RuleDelegate::editRequested, this, &Minimize2TrayConfig::editRule);
-        connect(delegate, &RuleDelegate::deleteRequested, this, &Minimize2TrayConfig::deleteRule);
+        connect(m_search, &QLineEdit::textChanged, this, &Windows2TrayConfig::updateCounts);
+        connect(m_model, &QAbstractItemModel::dataChanged, this, &Windows2TrayConfig::changed);
+        connect(m_model, &QAbstractItemModel::rowsInserted, this, &Windows2TrayConfig::changed);
+        connect(m_model, &QAbstractItemModel::rowsRemoved, this, &Windows2TrayConfig::changed);
+        connect(delegate, &RuleDelegate::editRequested, this, &Windows2TrayConfig::editRule);
+        connect(delegate, &RuleDelegate::deleteRequested, this, &Windows2TrayConfig::deleteRule);
         connect(m_list, &QListView::doubleClicked, this, [this](const QModelIndex &index) {
             editRule(index.data(RuleModel::RuleRole).toMap().value(QStringLiteral("id")).toString());
         });
@@ -1682,13 +1702,13 @@ class Minimize2TrayConfig : public KCModule {
             m_model->put(entry.second, entry.first);
             m_undo->setVisible(!m_deleted.isEmpty());
         });
-        connect(m_globalStartup, &QComboBox::currentIndexChanged, this, &Minimize2TrayConfig::changed);
-        connect(m_dot, &QCheckBox::toggled, this, &Minimize2TrayConfig::changed);
-        connect(m_hide, &QCheckBox::toggled, this, &Minimize2TrayConfig::changed);
-        connect(m_debug, &QCheckBox::toggled, this, &Minimize2TrayConfig::changed);
-        connect(m_timing, &QCheckBox::toggled, this, &Minimize2TrayConfig::changed);
-        connect(m_recoverInput, &QCheckBox::toggled, this, &Minimize2TrayConfig::changed);
-        connect(m_limit, &QSpinBox::valueChanged, this, &Minimize2TrayConfig::changed);
+        connect(m_globalStartup, &QComboBox::currentIndexChanged, this, &Windows2TrayConfig::changed);
+        connect(m_dot, &QCheckBox::toggled, this, &Windows2TrayConfig::changed);
+        connect(m_hide, &QCheckBox::toggled, this, &Windows2TrayConfig::changed);
+        connect(m_debug, &QCheckBox::toggled, this, &Windows2TrayConfig::changed);
+        connect(m_timing, &QCheckBox::toggled, this, &Windows2TrayConfig::changed);
+        connect(m_recoverInput, &QCheckBox::toggled, this, &Windows2TrayConfig::changed);
+        connect(m_limit, &QSpinBox::valueChanged, this, &Windows2TrayConfig::changed);
         m_stateConnections.append(connect(m_search, &QLineEdit::textChanged, this, [this](const QString &value) {
             if (!m_uiHidden)
                 m_savedSearch = value;
@@ -1738,26 +1758,29 @@ class Minimize2TrayConfig : public KCModule {
         // Configuration launched outside KWin is an ordinary managed window.
         // Repeated tray requests reuse it, even while there are no tray items.
         auto bus = QDBusConnection::sessionBus();
-        if (!Minimize2Tray::internalKWinPlatform() &&
-            bus.registerObject(QStringLiteral("/Minimize2Tray/Configuration"), this,
+        if (!Windows2Tray::internalKWinHost(bus.objectRegisteredAt(QStringLiteral("/Scripting"))) &&
+            bus.registerObject(QStringLiteral("/Windows2Tray/Configuration"), this,
                                QDBusConnection::ExportScriptableSlots)) {
             m_activationRegistered = bus.registerService(QString::fromLatin1(ConfigService));
             if (!m_activationRegistered)
-                bus.unregisterObject(QStringLiteral("/Minimize2Tray/Configuration"));
+                bus.unregisterObject(QStringLiteral("/Windows2Tray/Configuration"));
         }
         if (args.contains(QStringLiteral("automatic-rule"))) {
             m_automaticHost = true;
-            QTimer::singleShot(0, this, &Minimize2TrayConfig::addAutomaticRule);
+            QTimer::singleShot(0, this, &Windows2TrayConfig::addAutomaticRule);
         }
     }
-    ~Minimize2TrayConfig() override {
+    ~Windows2TrayConfig() override {
         if (m_activationRegistered) {
             auto bus = QDBusConnection::sessionBus();
             bus.unregisterService(QString::fromLatin1(ConfigService));
-            bus.unregisterObject(QStringLiteral("/Minimize2Tray/Configuration"));
+            bus.unregisterObject(QStringLiteral("/Windows2Tray/Configuration"));
         }
         for (const auto &connection : m_stateConnections)
             disconnect(connection);
+        // Failed legacy import must not create a new group that hides the source on retry.
+        if (!m_loadError.isEmpty())
+            return;
         auto state = uiState(QStringLiteral("page"));
         state.writeEntry("search", m_savedSearch);
         state.writeEntry("tab", m_savedTab);
@@ -1788,7 +1811,7 @@ class Minimize2TrayConfig : public KCModule {
         m_timing->setChecked(values.value(QStringLiteral("startupDiagnostics")).toBool());
         m_timing->setEnabled(m_debug->isChecked());
         m_recoverInput->setChecked(values.value(QStringLiteral("recoverTrayInput")).toBool());
-#if !MINIMIZE2TRAY_HAS_TRAY_RECOVERY
+#if !WINDOWS2TRAY_HAS_TRAY_RECOVERY
         m_recoverInput->setEnabled(m_recoverInput->isChecked());
 #endif
         m_loaded = values;
@@ -1993,15 +2016,15 @@ class Minimize2TrayConfig : public KCModule {
     // KWin's picker omits minimizability/modal flags. Use the running script's
     // fresh window snapshot for eligibility, and recheck it before committing.
     void automaticWindows(const QUuid &id, std::function<void(const QVariantMap &, const QVariantList &)> next) {
-        auto message = QDBusMessage::createMethodCall(QStringLiteral("org.kde.KWin"), QStringLiteral("/Minimize2Tray"),
-                                                      QStringLiteral("com.github.luisbocanegra.Minimize2Tray"),
+        auto message = QDBusMessage::createMethodCall(QStringLiteral("org.kde.KWin"), QStringLiteral("/Windows2Tray"),
+                                                      QStringLiteral("io.github.phobosk.Windows2Tray"),
                                                       QStringLiteral("windows"));
         auto watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(message, 3000), this);
         whenFinished(watcher, this, [this, id, next](QDBusPendingCallWatcher *watcher) {
             const QDBusPendingReply<QVariantList> reply = *watcher;
             watcher->deleteLater();
             if (reply.isError()) {
-                automaticRuleError(tr("Enable Minimize2Tray before adding an automatic rule."));
+                automaticRuleError(tr("Enable Windows2Tray before adding an automatic rule."));
                 return;
             }
             QVariantList windows;
@@ -2036,8 +2059,8 @@ class Minimize2TrayConfig : public KCModule {
         auto dialog = new QDialog(widget());
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         dialog->setObjectName(QStringLiteral("existingAutomaticRule"));
-        dialog->setWindowTitle(tr("Existing Tray Rule — Minimize to Tray"));
-        dialog->setWindowRole(QStringLiteral("minimize2tray-existing-rule"));
+        dialog->setWindowTitle(tr("Existing Tray Rule — KWin Windows2Tray"));
+        dialog->setWindowRole(QStringLiteral("windows2tray-existing-rule"));
         dialog->setWindowModality(Qt::WindowModal);
         auto layout = new QVBoxLayout(dialog);
         layout->addWidget(plainLabel(tr("A rule already matches this application/window and may also cover other "
@@ -2102,7 +2125,7 @@ class Minimize2TrayConfig : public KCModule {
                 automaticRuleError(tr("Apply or discard pending changes before adding an automatic rule."));
                 return;
             }
-            auto rule = Minimize2Tray::automaticRule(window, wider, windows, error);
+            auto rule = Windows2Tray::automaticRule(window, wider, windows, error);
             if (rule.isEmpty()) {
                 automaticRuleError(error);
                 return;
@@ -2129,8 +2152,8 @@ class Minimize2TrayConfig : public KCModule {
                 return;
             }
             auto message = QDBusMessage::createMethodCall(
-                QStringLiteral("org.kde.KWin"), QStringLiteral("/Minimize2Tray"),
-                QStringLiteral("com.github.luisbocanegra.Minimize2Tray"), QStringLiteral("applyAutomaticRule"));
+                QStringLiteral("org.kde.KWin"), QStringLiteral("/Windows2Tray"),
+                QStringLiteral("io.github.phobosk.Windows2Tray"), QStringLiteral("applyAutomaticRule"));
             message.setArguments({window.value(QStringLiteral("uuid")), rule.value(QStringLiteral("id"))});
             auto watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(message, 3000), this);
             whenFinished(watcher, this, [this, rule](QDBusPendingCallWatcher *watcher) {
@@ -2150,7 +2173,7 @@ class Minimize2TrayConfig : public KCModule {
             QMessageBox::NoButton, widget());
         dialog->setTextFormat(Qt::PlainText);
         dialog->setObjectName(QStringLiteral("reviewAutomaticRule"));
-        dialog->setWindowRole(QStringLiteral("minimize2tray-review-rule"));
+        dialog->setWindowRole(QStringLiteral("windows2tray-review-rule"));
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         if (rule.value(QStringLiteral("match")).toMap().contains(QStringLiteral("caption")))
             dialog->setInformativeText(tr("This rule uses an exact window title. A changed title will stop matching."));
@@ -2181,8 +2204,8 @@ class Minimize2TrayConfig : public KCModule {
                        tr("Resolve the stored rule error before importing. View as text can save a recovery copy."));
             return;
         }
-        const auto path = QFileDialog::getOpenFileName(widget(), tr("Import Minimize2Tray configuration"), QString(),
-                                                       tr("Minimize2Tray configuration (*.json)"));
+        const auto path = QFileDialog::getOpenFileName(widget(), tr("Import Windows2Tray configuration"), QString(),
+                                                       tr("Windows2Tray configuration (*.json)"));
         if (path.isEmpty())
             return;
         ConfigurationBackup backup;
@@ -2193,7 +2216,7 @@ class Minimize2TrayConfig : public KCModule {
         }
         auto dialog = new QDialog(widget());
         dialog->setObjectName(QStringLiteral("confirmConfigurationImport"));
-        dialog->setWindowTitle(tr("Import configuration — Minimize to Tray"));
+        dialog->setWindowTitle(tr("Import configuration — KWin Windows2Tray"));
         dialog->setMinimumWidth(480);
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         dialog->setWindowModality(Qt::WindowModal);
@@ -2336,7 +2359,7 @@ class Minimize2TrayConfig : public KCModule {
         dialog->setObjectName(QStringLiteral("rulesTextDialog"));
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         dialog->setWindowModality(Qt::WindowModal);
-        dialog->setWindowTitle(tr("Rules as Text — Minimize to Tray"));
+        dialog->setWindowTitle(tr("Rules as Text — KWin Windows2Tray"));
         rememberDialog(dialog, QStringLiteral("rules-text"), QSize(900, 700));
         auto layout = new QVBoxLayout(dialog);
         layout->addWidget(plainLabel(
@@ -2372,7 +2395,7 @@ class Minimize2TrayConfig : public KCModule {
         connect(save, &QPushButton::clicked, dialog, [dialog, text, error]() {
             const QString path =
                 QFileDialog::getSaveFileName(dialog, tr("Save rules as JSON"),
-                                             QStringLiteral("minimize2tray-rules.json"), tr("JSON files (*.json)"));
+                                             QStringLiteral("windows2tray-rules.json"), tr("JSON files (*.json)"));
             if (path.isEmpty())
                 return;
             QSaveFile file(path);
@@ -2393,8 +2416,8 @@ class Minimize2TrayConfig : public KCModule {
             m_uiHidden = false;
             auto host = widget()->window();
             guardDialog(qobject_cast<QDialog *>(host));
-            if (!host->property("minimize2trayStateSaver").toBool()) {
-                host->setProperty("minimize2trayStateSaver", true);
+            if (!host->property("windows2trayStateSaver").toBool()) {
+                host->setProperty("windows2trayStateSaver", true);
                 rememberGeometry(host, uiState(QStringLiteral("configuration")));
             }
             restoreGeometryLater(host, uiState(QStringLiteral("configuration")));
@@ -2417,9 +2440,9 @@ class Minimize2TrayConfig : public KCModule {
             setMessage(message, error);
             return;
         }
-        const auto path = QFileDialog::getSaveFileName(parent, tr("Export Minimize2Tray configuration"),
-                                                       QStringLiteral("minimize2tray-config.json"),
-                                                       tr("Minimize2Tray configuration (*.json)"));
+        const auto path = QFileDialog::getSaveFileName(parent, tr("Export Windows2Tray configuration"),
+                                                       QStringLiteral("windows2tray-config.json"),
+                                                       tr("Windows2Tray configuration (*.json)"));
         if (path.isEmpty())
             return;
         if (!writeConfigurationBackup(path, json, error))
@@ -2429,17 +2452,17 @@ class Minimize2TrayConfig : public KCModule {
                        tr("Configuration exported, including pending edits. Global shortcuts are not included."));
     }
     void saveError(const QString &message) {
-        Minimize2Tray::log(QtWarningMsg, "ConfigModule", "save", "failed", {}, 0, message);
+        Windows2Tray::log(QtWarningMsg, "ConfigModule", "save", "failed", {}, 0, message);
         setMessage(m_error, message);
     }
     void guardDialog(QDialog *host) {
-        if (!host || host->property("minimize2traySaveGuard").toBool())
+        if (!host || host->property("windows2traySaveGuard").toBool())
             return;
-        host->setProperty("minimize2traySaveGuard", true);
+        host->setProperty("windows2traySaveGuard", true);
         for (auto box : host->findChildren<QDialogButtonBox *>(QString(), Qt::FindDirectChildrenOnly)) {
             const QList<QPair<QDialogButtonBox::StandardButton, QString>> help{
-                {QDialogButtonBox::Help, tr("Open the Minimize2Tray handbook.")},
-                {QDialogButtonBox::Apply, tr("Save pending rules and options and apply them to Minimize2Tray.")},
+                {QDialogButtonBox::Help, tr("Open the Windows2Tray handbook.")},
+                {QDialogButtonBox::Apply, tr("Save pending rules and options and apply them to Windows2Tray.")},
                 {QDialogButtonBox::Ok, tr("Save pending changes and close the configuration window.")},
                 {QDialogButtonBox::Cancel, tr("Close without applying pending rule or option edits.")},
                 {QDialogButtonBox::RestoreDefaults,
@@ -2458,11 +2481,11 @@ class Minimize2TrayConfig : public KCModule {
         host->setAttribute(Qt::WA_DeleteOnClose, false);
         // KDE hosts can accept before and after save(); decide after both signals settle.
         connect(host, &QDialog::accepted, host, [host, deleteOnClose, quitLocker]() {
-            if (host->property("minimize2traySaveCheck").toBool())
+            if (host->property("windows2traySaveCheck").toBool())
                 return;
-            host->setProperty("minimize2traySaveCheck", true);
+            host->setProperty("windows2traySaveCheck", true);
             QTimer::singleShot(0, host, [host, deleteOnClose]() {
-                host->setProperty("minimize2traySaveCheck", false);
+                host->setProperty("windows2traySaveCheck", false);
                 bool pending = false;
                 for (auto module : host->findChildren<KCModule *>())
                     pending = pending || module->needsSave();
@@ -2535,5 +2558,5 @@ class Minimize2TrayConfig : public KCModule {
     int m_savedScroll = 0;
 };
 
-K_PLUGIN_CLASS_WITH_JSON(Minimize2TrayConfig, "configmodule.json")
+K_PLUGIN_CLASS_WITH_JSON(Windows2TrayConfig, "configmodule.json")
 #include "configmodule.moc"

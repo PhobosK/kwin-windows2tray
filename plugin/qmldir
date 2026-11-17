@@ -1,2 +1,2 @@
-module com.github.luisbocanegra.trayicon
+module io.github.phobosk.windows2tray
 plugin trayiconplugin

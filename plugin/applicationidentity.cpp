@@ -14,7 +14,7 @@
 #include <QTimer>
 #include <QtConcurrentRun>
 
-namespace Minimize2Tray {
+namespace Windows2Tray {
 namespace {
 bool installedId(const QString &id) {
     return !id.isEmpty() && id.size() <= 1024 && !id.contains(QLatin1Char('/')) && !id.contains(QLatin1Char('\\')) &&
@@ -177,6 +177,6 @@ QIcon explicitTrayIcon(const QString &path) {
     }
     return QIcon(path);
 }
-} // namespace Minimize2Tray
+} // namespace Windows2Tray
 
 #include "applicationidentity.moc"

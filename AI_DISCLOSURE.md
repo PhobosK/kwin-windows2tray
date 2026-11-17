@@ -1,26 +1,26 @@
-# AI-Assisted Development
+# AI-assisted development of KWin Windows2Tray
 
-## How it started
+KWin Windows2Tray is independently developed and maintained by **PhobosK**. It is based on [KWin Minimize2Tray](https://github.com/luisbocanegra/kwin-minimize2tray), originally created by **Luis Bocanegra**, and takes inspiration from [KDocker](https://github.com/user-none/KDocker).
 
-I've been using KDE and Linux for many years, and **KDocker** was always one of those small utilities I couldn't do without.
+## Development workflow
 
-When openSUSE Tumbleweed moved to KDE Plasma 6.8 and dropped the X11 session, I needed a replacement that would work with Wayland. I found [KWin Minimize2Tray](https://github.com/luisbocanegra/kwin-minimize2tray) by Luis Bocanegra and decided to fork it, adding the features and improvements I wanted for my daily workflow.
+I have used KDE and Linux for many years. KDocker was useful in my X11 workflow; KWin Minimize2Tray provided a foundation for window-to-tray management on Wayland. I extended it for my own needs and now maintain those changes as Windows2Tray, with a separate name to distinguish the projects.
 
-## About the AI part
+I use AI tools alongside conventional development tools for coding, investigation, review and documentation. I decide what to change, review the results and test behavior before publication.
 
-**Yes, this fork is largely vibe coded.** I use AI coding tools to help implement features, investigate problems, fix bugs, and improve the code.
+## Responsibility and validation
 
-The ideas, requirements, and development direction come from me. I review and test the results on my KDE Plasma setup, although that doesn't mean every change is perfect or that the code has undergone a full security audit.
+The ideas, requirements, priorities and development direction come from me. I review changes and test on my KDE Plasma setup. **I take responsibility for what I publish**, including AI-assisted changes.
 
-AI makes development faster, and with less spare time for coding these days, that's a pretty useful advantage.
+Automated builds, static analysis and isolated tests complement live desktop testing; they do not prove that every application, KDE version or session configuration works. Validation limits and remaining manual checks should be reported honestly. AI assistance is not a guarantee of correctness, security or maintainability.
 
-Regardless of how the code is written, **I take responsibility for what I publish.**
+This disclosure applies to development maintained by PhobosK. It does not attribute AI use to Luis Bocanegra or the original contributors.
 
 ## A little about me
 
 I'm **PhobosK**, and I've been involved with Linux, KDE/Qt, Python, and open-source software for more than two decades.
 
-My earlier work was done **without AI assistance or vibe coding**, long before today's AI coding tools existed.
+These earlier projects predate today's AI coding tools.
 
 Some of the projects and communities I've contributed to include:
 
@@ -33,12 +33,12 @@ Some of the projects and communities I've contributed to include:
 
 You can find some of my earlier work on my [blog](https://phobosk.wordpress.com/), [GitHub](https://github.com/PhobosK), [SourceForge](https://sourceforge.net/u/phobosk/profile/), [Launchpad](https://launchpad.net/~phobosk), and [openSUSE Build Service](https://build.opensuse.org/users/PhobosK).
 
-## Credits and contributions
+## Credits, support and contact
 
-This project is based on [Luis Bocanegra's KWin Minimize2Tray](https://github.com/luisbocanegra/kwin-minimize2tray). Credit goes to Luis and the original contributors for their work. The AI-assisted development described here applies to my fork, and the original licensing and attribution remain unchanged.
+Luis Bocanegra remains the original author of Minimize2Tray. Original copyright notices, licensing, attribution, project links, sponsorship and donation links are retained. Windows2Tray development and maintenance are handled by PhobosK.
 
-Bug reports, suggestions, code reviews, and pull requests are always welcome.
+Please use [Windows2Tray issues](https://github.com/PhobosK/kwin-windows2tray/issues) for bug reports and feature requests. [GitHub](https://github.com/PhobosK) is the preferred contact route.
 
-And if you find something strange in the code, it might be the AI's fault. Or mine. Either way, I'll try to fix it. :)
+Reviews and focused contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 **— PhobosK**

@@ -16,18 +16,52 @@ sys.dont_write_bytecode = True
 import source
 
 
+def warn_legacy_installations(prefix):
+    """Inspect metadata only; never uninstall, disable or execute an old installation."""
+    roots = [prefix / "share", Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share")))]
+    roots += [Path(item) for item in os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":") if item]
+    seen = set()
+    for root in roots:
+        path = root / "kwin/scripts/com.github.luisbocanegra.minimize2tray/metadata.json"
+        if not path.exists() or path in seen:
+            continue
+        seen.add(path)
+        kind = "unidentified"
+        try:
+            if path.is_file() and not path.is_symlink():
+                with path.open("rb") as stream:
+                    contents = stream.read(65537)
+                plugin = json.loads(contents)["KPlugin"] if len(contents) <= 65536 else None
+                if isinstance(plugin, dict) and plugin.get("Id") == "com.github.luisbocanegra.minimize2tray":
+                    website = plugin.get("Website")
+                    website = website.rstrip("/") if isinstance(website, str) else ""
+                    if website in {"https://github.com/PhobosK/kwin-minimize2tray",
+                                   "https://github.com/PhobosK/kwin-windows2tray"}:
+                        kind = "PhobosK fork"
+                    elif website == "https://github.com/luisbocanegra/kwin-minimize2tray":
+                        kind = "original upstream"
+        except (OSError, ValueError, KeyError, TypeError):
+            pass  # The warning explicitly marks unreadable metadata as unidentified.
+        print(f"Warning: {kind} Minimize2Tray installation found at {path.parent}. "
+              "It will not be removed. Running both scripts can cause conflicting shortcuts or duplicate tray icons. "
+              "Windows2Tray can retire a verified old PhobosK script; upstream and unidentified installations remain unchanged.",
+              file=sys.stderr)
+
+
 def staged_files(stage, prefix, data):
     script = prefix / "share/kwin/scripts" / source.SCRIPT_ID
     # ECM defaults are computed variables, not necessarily populated cache entries.
     # Accept the module's conventional lib, lib64 and multiarch Qt6 layouts only.
-    qml_pattern = re.compile(r"lib(?:64)?/(?:[^/]+/){0,2}qml/com/github/luisbocanegra/trayicon/.+")
-    kcm_pattern = re.compile(r"lib(?:64)?/(?:[^/]+/){0,2}plugins/kwin/effects/configs/kcm_minimize2tray\.so")
-    # Only the known handbook/catalog files are allowed, not arbitrary documentation paths.
-    handbook = prefix / "share/doc/HTML/en/kwin-minimize2tray"
-    help_files = {handbook / "index.docbook", handbook / "index.cache.bz2",
-                  prefix / "share/doc/HTML/bg/kwin-minimize2tray/index.docbook",
-                  prefix / "share/doc/HTML/bg/kwin-minimize2tray/index.cache.bz2",
-                  prefix / "share/kwin-minimize2tray/translations/minimize2tray_bg.qm"}
+    qml_pattern = re.compile(r"lib(?:64)?/(?:[^/]+/){0,2}qml/io/github/phobosk/windows2tray/.+")
+    kcm_pattern = re.compile(r"lib(?:64)?/(?:[^/]+/){0,2}plugins/kwin/effects/configs/kcm_windows2tray\.so")
+    # Only known handbook, catalog, launcher and application-icon paths are allowed.
+    handbook = prefix / "share/doc/HTML/en/kwin-windows2tray"
+    data_files = {handbook / "index.docbook", handbook / "index.cache.bz2",
+                  prefix / "share/doc/HTML/bg/kwin-windows2tray/index.docbook",
+                  prefix / "share/doc/HTML/bg/kwin-windows2tray/index.cache.bz2",
+                  prefix / "share/kwin-windows2tray/translations/windows2tray_bg.qm",
+                  prefix / "share/applications/io.github.phobosk.Windows2Tray.desktop"}
+    data_files.update(prefix / "share" / path for path in source.application_icon_paths())
     files = []
     for path in sorted(stage.rglob("*")):
         source.require(not path.is_symlink(), f"Staged symlinks are not supported: {path}")
@@ -37,10 +71,12 @@ def staged_files(stage, prefix, data):
         destination = Path("/") / path.relative_to(stage)
         source.require(destination.is_relative_to(prefix), f"Staged path escapes the prefix: {destination}")
         relative = destination.relative_to(prefix).as_posix()
-        source.require(destination.is_relative_to(script) or destination in help_files or qml_pattern.fullmatch(relative) or
+        source.require(destination.is_relative_to(script) or destination in data_files or qml_pattern.fullmatch(relative) or
                        data["capabilities"]["kcm"] and kcm_pattern.fullmatch(relative),
                        f"Unexpected staged file: {destination}")
         files.append((path, destination))
+    source.require(data_files <= {destination for _, destination in files},
+                   "The staged handbook, translation catalog, configuration launcher or application icons are incomplete.")
     installed_script = stage / script.relative_to("/")
     metadata = json.loads((installed_script / "metadata.json").read_text())
     source.require(metadata["KPlugin"]["Id"] == source.SCRIPT_ID and metadata["KPlugin"]["Version"] == data["version"],
@@ -50,7 +86,7 @@ def staged_files(stage, prefix, data):
     files.append((provenance, script / "source.json"))
     source.require(sum(destination.name == "libtrayiconplugin.so" for _, destination in files) == 1, "The staged tray plugin is missing or duplicated.")
     source.require(not data["capabilities"]["kcm"] or
-                   sum(destination.name == "kcm_minimize2tray.so" for _, destination in files) == 1, "The staged KCM is missing or duplicated.")
+                   sum(destination.name == "kcm_windows2tray.so" for _, destination in files) == 1, "The staged KCM is missing or duplicated.")
     return files
 
 
@@ -84,19 +120,21 @@ def main():
     for option in args.cmake_arg:
         source.require(option.startswith("-D") and "=" in option, "--cmake-arg accepts only -DNAME=VALUE options.")
         key = option[2:].split("=", 1)[0].split(":", 1)[0]
-        source.require(key not in {"CMAKE_INSTALL_PREFIX", "MINIMIZE2TRAY_VERSION", "BUILD_PLUGIN", "INSTALL_SCRIPT",
+        source.require(key not in {"CMAKE_INSTALL_PREFIX", "WINDOWS2TRAY_VERSION", "BUILD_PLUGIN", "INSTALL_SCRIPT",
                                    "PACKAGE_SCRIPT", "PACKAGE_PLASMOID"} and not key.startswith("KDE_INSTALL_"),
                        f"{key} is controlled by the installer/source lock.")
-    with tempfile.TemporaryDirectory(prefix="minimize2tray-install-", dir="/tmp") as directory:
+    if not args.destdir:
+        warn_legacy_installations(prefix)
+    with tempfile.TemporaryDirectory(prefix="windows2tray-install-", dir="/tmp") as directory:
         work = Path(directory)
         root, data, _ = source.prepare(args, work)
-        print(f"Source: {data['owner']}/kwin-minimize2tray; {data['tag'] or data['mode']}; "
+        print(f"Source: {data['owner']}/kwin-windows2tray; {data['tag'] or data['mode']}; "
               f"revision {data['revision'] or data['source_id']}; version {data['version']}", flush=True)
         build, stage = work / "build", work / "stage"
         options = [f"-DCMAKE_INSTALL_PREFIX={prefix}", "-DBUILD_PLUGIN=ON", "-DINSTALL_SCRIPT=ON",
                    "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_EXPORT_COMPILE_COMMANDS=OFF", "-DPACKAGE_SCRIPT=OFF", "-DKDE_INSTALL_DATADIR=share"]
         if data["capabilities"]["version_option"]:
-            options.append(f"-DMINIMIZE2TRAY_VERSION={data['version']}")
+            options.append(f"-DWINDOWS2TRAY_VERSION={data['version']}")
         if args.mode == "user":
             options += ["-DKDE_INSTALL_LIBDIR=lib", "-DKDE_INSTALL_QMLDIR=lib/qml", "-DKDE_INSTALL_PLUGINDIR=lib/plugins"]
         subprocess.run(["cmake", "-S", str(root), "-B", str(build), *options, *args.cmake_arg], check=True)
@@ -128,12 +166,19 @@ def main():
                 mode = "0755" if path.stat().st_mode & 0o111 else "0644"
                 subprocess.run([*command, "-D", "-m", mode, "/dev/stdin", str(destination)], input=path.read_bytes(), check=True)
             print(f"Installed version {data['version']} to {prefix}. Start a new Plasma session before live checks.")
-        if args.mode == "user":
-            print(f"QML_IMPORT_PATH must include {prefix}/lib/qml; QT_PLUGIN_PATH must include {prefix}/lib/plugins.")
+        if args.mode == "user" or args.prefix:
+            qml_root = next(destination.parents[4] for _, destination in files
+                            if destination.name == "libtrayiconplugin.so")
+            print(f"QML_IMPORT_PATH must include {qml_root}.")
+            plugin_root = next((destination.parents[3] for _, destination in files
+                                if destination.name == "kcm_windows2tray.so"), None)
+            if plugin_root:
+                print(f"QT_PLUGIN_PATH must include {plugin_root}.")
+            print(f"The data search path must include {prefix}/share (XDG_DATA_HOME or XDG_DATA_DIRS).")
 
 
 if __name__ == "__main__":
     try:
         main()
     except (source.SourceError, OSError, ValueError, KeyError, TypeError, source.tarfile.TarError, subprocess.CalledProcessError) as error:
-        sys.exit(f"minimize2tray install: {error}")
+        sys.exit(f"windows2tray install: {error}")

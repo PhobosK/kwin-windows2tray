@@ -5,7 +5,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-int Minimize2Tray::openPeerProcess(int socket) {
+int Windows2Tray::openPeerProcess(int socket) {
 #if defined(SO_PEERPIDFD)
     struct ucred credentials{};
     socklen_t size = sizeof(credentials);

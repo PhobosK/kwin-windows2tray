@@ -167,9 +167,9 @@ void SessionTermination::terminate(const QVariantList &windows, const QVariantLi
             window->property("deleted").toBool())
             continue;
         nativeWindows.append(window);
-        const auto info = Minimize2Tray::windowProperties(window);
+        const auto info = Windows2Tray::windowProperties(window);
         const bool selected = std::any_of(activeRules.cbegin(), activeRules.cend(), [&](const auto &rule) {
-            return Minimize2Tray::matchFailure(rule.toMap(), info).isEmpty();
+            return Windows2Tray::matchFailure(rule.toMap(), info).isEmpty();
         });
         if (!selected) {
             const ProcessHandle handle(process.openProcess(window));
@@ -192,10 +192,10 @@ void SessionTermination::terminate(const QVariantList &windows, const QVariantLi
         const auto closeable = window->property("closeable");
         if (closeable.metaType().id() != QMetaType::Bool || closeable.toBool() || window->property("deleted").toBool())
             continue;
-        const auto info = Minimize2Tray::windowProperties(window);
+        const auto info = Windows2Tray::windowProperties(window);
         bool selected = false;
         for (const auto &value : activeRules) {
-            if (Minimize2Tray::matchFailure(value.toMap(), info).isEmpty()) {
+            if (Windows2Tray::matchFailure(value.toMap(), info).isEmpty()) {
                 selected = true;
                 break;
             }
@@ -212,7 +212,7 @@ void SessionTermination::terminate(const QVariantList &windows, const QVariantLi
             if (reportedFailures.contains(reportedPid))
                 continue;
             reportedFailures.insert(reportedPid);
-            Minimize2Tray::log(QtWarningMsg, "SessionTermination", "authenticate", "skipped",
+            Windows2Tray::log(QtWarningMsg, "SessionTermination", "authenticate", "skipped",
                                window->property("internalId").toUuid().toString(QUuid::WithoutBraces), pid,
                                failure.isEmpty()
                                    ? QStringLiteral("PID mismatch or a protected/unmatched sibling shares this process")
@@ -228,10 +228,10 @@ void SessionTermination::terminate(const QVariantList &windows, const QVariantLi
         attempted.insert(identity);
 #if defined(SYS_pidfd_send_signal)
         if (syscall(SYS_pidfd_send_signal, handle.fd, SIGTERM, nullptr, 0) != 0)
-            Minimize2Tray::log(QtWarningMsg, "SessionTermination", "SIGTERM", "failed", {}, pid,
+            Windows2Tray::log(QtWarningMsg, "SessionTermination", "SIGTERM", "failed", {}, pid,
                                QString::fromLocal8Bit(strerror(errno)));
         else
-            Minimize2Tray::log(QtInfoMsg, "SessionTermination", "SIGTERM", "sent", {}, pid);
+            Windows2Tray::log(QtInfoMsg, "SessionTermination", "SIGTERM", "sent", {}, pid);
 #endif
     }
 }

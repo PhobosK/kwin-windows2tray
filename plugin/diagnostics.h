@@ -7,7 +7,7 @@
 #include <QUuid>
 #include <atomic>
 
-namespace Minimize2Tray {
+namespace Windows2Tray {
 inline std::atomic_bool startupTimingEnabled{false};
 inline QMutex timingMutex;
 inline QSet<QString> timedOperations;
@@ -47,4 +47,4 @@ class StartupSpan {
     QString identity;
     QElapsedTimer timer;
 };
-} // namespace Minimize2Tray
+} // namespace Windows2Tray

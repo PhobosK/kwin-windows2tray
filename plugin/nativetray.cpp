@@ -151,7 +151,7 @@ void NativeTrayMonitor::refresh() {
                                 return;
                             m_available = !reply.isError();
                             if (reply.isError() && !m_warnedUnavailable)
-                                Minimize2Tray::log(QtWarningMsg, "NativeTrayMonitor", "query-watcher", "unavailable",
+                                Windows2Tray::log(QtWarningMsg, "NativeTrayMonitor", "query-watcher", "unavailable",
                                                    {}, 0, reply.error().message());
                             m_warnedUnavailable = reply.isError();
                             if (!reply.isError()) {
@@ -197,7 +197,7 @@ void NativeTrayMonitor::pump() {
                                 if (generation != m_generation)
                                     return;
                                 const uint pid = pidReply.isError() ? 0 : pidReply.value();
-                                // Exclude this process and KWin's own Minimize2Tray registrations, also in the KCM
+                                // Exclude this process and KWin's own Windows2Tray registrations, also in the KCM
                                 // host.
                                 if (!pid || pid == uint(QCoreApplication::applicationPid()) || pid == m_kwinPid) {
                                     finishItem();
@@ -256,8 +256,8 @@ void NativeTrayMonitor::finishItem() {
 }
 
 bool NativeTrayMonitor::hasNativeTray(const QVariantMap &window) const {
-    const auto app = Minimize2Tray::applicationService(window);
-    QStringList identities{Minimize2Tray::desktopIdentity(window.value(QStringLiteral("desktopFile")).toString()),
+    const auto app = Windows2Tray::applicationService(window);
+    QStringList identities{Windows2Tray::desktopIdentity(window.value(QStringLiteral("desktopFile")).toString()),
                            window.value(QStringLiteral("resourceClass")).toString(),
                            window.value(QStringLiteral("resourceName")).toString()};
     if (app)
@@ -270,7 +270,7 @@ bool NativeTrayMonitor::hasNativeTray(const QVariantMap &window) const {
         if (pid > 1 && pid == item.pid)
             return true;
         // Exact reported identities only. Titles, substrings and guessed PID names cannot establish a match.
-        if (identities.contains(Minimize2Tray::desktopIdentity(item.desktop)) || identities.contains(item.id))
+        if (identities.contains(Windows2Tray::desktopIdentity(item.desktop)) || identities.contains(item.id))
             return true;
     }
     return false;

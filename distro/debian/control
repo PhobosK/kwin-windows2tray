@@ -1,7 +1,7 @@
-Source: kwin6-script-minimize2tray
+Source: kwin6-script-windows2tray
 Section: kde
 Priority: optional
-Maintainer: PhobosK <PhobosK@users.noreply.github.com>
+Maintainer: PhobosK <phobosk@fastmail.fm>
 Build-Depends: debhelper-compat (= 13),
                cmake (>= 3.19),
                kdoctools6,
@@ -24,9 +24,9 @@ Build-Depends: debhelper-compat (= 13),
                libkf6xmlgui-dev (>= 6.0.0~)
 Standards-Version: 4.7.4
 Rules-Requires-Root: no
-Homepage: https://github.com/PhobosK/kwin-minimize2tray
+Homepage: https://github.com/PhobosK/kwin-windows2tray
 
-Package: kwin6-script-minimize2tray
+Package: kwin6-script-windows2tray
 Architecture: any
 Depends: ${misc:Depends},
          ${shlibs:Depends},
@@ -38,4 +38,4 @@ Depends: ${misc:Depends},
 Description: minimize windows to the system tray in KDE Plasma 6
  KWin script with a native tray plugin and configuration module, providing
  per-window startup, minimize and optional shortcut-based close actions.
- This package contains the PhobosK fork of Minimize2Tray.
+ Developed and maintained by PhobosK, based on Luis Bocanegra's KWin Minimize2Tray.

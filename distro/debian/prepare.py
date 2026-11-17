@@ -17,8 +17,8 @@ PACKAGING = Path(__file__).resolve().parent
 sys.path.insert(0, str(PACKAGING.parent))
 import source
 
-NAME = "kwin6-script-minimize2tray"
-REPOSITORY = "https://github.com/PhobosK/kwin-minimize2tray"
+NAME = "kwin6-script-windows2tray"
+REPOSITORY = "https://github.com/PhobosK/kwin-windows2tray"
 
 
 def changelog(field, contents):
@@ -45,11 +45,11 @@ def main():
         source.require(re.fullmatch(r"[0-9a-fA-F]{40}", args.commit), "--commit requires a full 40-digit SHA.")
         selected = args.commit.lower()
         ref = selected
-        archive_root = "kwin-minimize2tray-" + selected
+        archive_root = "kwin-windows2tray-" + selected
     else:
         selected = "v" + version
         ref = "refs/tags/" + selected
-        archive_root = "kwin-minimize2tray-" + version
+        archive_root = "kwin-windows2tray-" + version
     url = f"{REPOSITORY}/archive/{ref}.tar.gz"
 
     # Claim a new output directory exclusively; never clean or overwrite an existing one.
@@ -68,9 +68,11 @@ def main():
             tree = source.extract(archive, work / "unpacked")
             source.require(tree.name == archive_root, "Archive root does not match the selected tag/commit.")
             for name in ("CMakeLists.txt", "plugin/CMakeLists.txt", "plugin/configmodule.cpp",
-                         "package/metadata.json", "LICENSE", "README.md", "CONTRIBUTING.md"):
+                         "package/metadata.json", "data/io.github.phobosk.Windows2Tray.desktop",
+                         "LICENSE", "README.md", "CONTRIBUTING.md"):
                 path = tree / name
                 source.require(path.is_file() and path.resolve().is_relative_to(tree), f"Missing/unsafe source file: {name}")
+            source.inspect_source(tree)  # Includes the installed application-icon resources.
             metadata = json.loads((tree / "package/metadata.json").read_text())
             source.require(metadata["KPlugin"]["Id"] == source.SCRIPT_ID, "Unexpected KWin script identity.")
             source.require(not (tree / "debian").exists() and not (tree / "debian").is_symlink(),
@@ -99,4 +101,4 @@ if __name__ == "__main__":
         main()
     except (source.SourceError, OSError, ValueError, KeyError, TypeError,
             source.tarfile.TarError, subprocess.CalledProcessError) as error:
-        sys.exit(f"minimize2tray Debian preparation: {error}")
+        sys.exit(f"windows2tray Debian preparation: {error}")

@@ -93,7 +93,7 @@ function forgetWindow(window) {
 function formattedWindowInfo(w) {
     let desktops;
     if (w.onAllDesktops) {
-        desktops = qsTranslate("Minimize2Tray", "All Desktops");
+        desktops = qsTranslate("Windows2Tray", "All Desktops");
     } else {
         desktops = w.desktops.map(desktop => desktop.name).join(", ");
     }
@@ -182,7 +182,7 @@ function setDetectionHostsHidden(hide) {
             String(id || "").toLowerCase().replace(/\.desktop$/, ""));
         const host = ids.some(id => ["systemsettings", "systemsettings5", "systemsettings6", "org.kde.systemsettings",
                                     "kcmshell6", "org.kde.kcmshell6"].indexOf(id) !== -1) ||
-                     info.role.indexOf("minimize2tray-") === 0;
+                     info.role.indexOf("windows2tray-") === 0;
         if (host && window.minimizable && !window.minimized && !window.specialWindow) {
             detectionHosts.push({id: window.internalId.toString(), window: window});
             window.minimized = true;

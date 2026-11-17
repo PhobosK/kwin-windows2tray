@@ -253,7 +253,7 @@ class LauncherAPI : public QObject {
 };
 
 TrayIcon::TrayIcon(QObject *parent) : QObject(parent), m_launcherAPI(LauncherAPI::instance()) {
-    Minimize2Tray::loadTranslations();
+    Windows2Tray::loadTranslations();
     connect(m_launcherAPI.data(), &LauncherAPI::updated, this, [this](const QString &url) {
         if (url == m_launcherUrl) {
             launcherAPIUpdate(url, m_launcherAPI->properties(url));
@@ -263,7 +263,7 @@ TrayIcon::TrayIcon(QObject *parent) : QObject(parent), m_launcherAPI(LauncherAPI
     connect(this, &TrayIcon::xdgNameChanged, this, &TrayIcon::scheduleApplicationUpdate);
     // Queue cache refreshes to avoid re-entering KService lookups.
     connect(KSycoca::self(), &KSycoca::databaseChanged, this, &TrayIcon::scheduleApplicationUpdate);
-    connect(Minimize2Tray::applicationIndexNotifier(), SIGNAL(changed()), this, SLOT(scheduleApplicationUpdate()));
+    connect(Windows2Tray::applicationIndexNotifier(), SIGNAL(changed()), this, SLOT(scheduleApplicationUpdate()));
     // Wait until QML has assigned all initial window properties.
     QTimer::singleShot(0, this, [this]() {
         initializeTrayIcon();
@@ -354,7 +354,7 @@ void TrayIcon::setProgress(int progress) {
     int boundedProgress = std::clamp(progress, 0, 100);
 
     if (progress != boundedProgress) {
-        Minimize2Tray::log(QtDebugMsg, "TrayIcon", "progress", "clamped", m_windowId.toString(), 0,
+        Windows2Tray::log(QtDebugMsg, "TrayIcon", "progress", "clamped", m_windowId.toString(), 0,
                            QString::number(progress));
     }
 
@@ -406,7 +406,7 @@ void TrayIcon::setXdgName(const QString &id) {
 }
 
 void TrayIcon::initializeTrayIcon() {
-    Minimize2Tray::StartupSpan timing("tray item creation", m_windowId.toString());
+    Windows2Tray::StartupSpan timing("tray item creation", m_windowId.toString());
     if (trayIcon) {
         return;
     }
@@ -414,7 +414,7 @@ void TrayIcon::initializeTrayIcon() {
     trayIcon = new KStatusNotifierItem(m_xdgName.isEmpty() ? m_windowId.toString() : m_xdgName, this);
     // Own Quit to provide a tooltip and keep it scoped to this window.
     trayIcon->setStandardActionsEnabled(false);
-    Minimize2Tray::startupEvent("SNI item created", m_windowId.toString());
+    Windows2Tray::startupEvent("SNI item created", m_windowId.toString());
     m_menu = new QMenu();
     m_menu->setToolTipsVisible(true);
 
@@ -442,12 +442,12 @@ void TrayIcon::initializeTrayIcon() {
     m_menu->addSeparator();
     auto configureAction = m_menu->addAction(QIcon::fromTheme(QStringLiteral("configure")), tr("Configure…"));
     configureAction->setIconVisibleInMenu(true);
-    configureAction->setToolTip(tr("Configure Minimize2Tray settings and window rules for all applications."));
+    configureAction->setToolTip(tr("Configure Windows2Tray settings and window rules for all applications."));
     connect(configureAction, &QAction::triggered, this, &TrayIcon::requestConfigure, Qt::QueuedConnection);
 
     auto aboutAction = m_menu->addAction(QIcon::fromTheme(QStringLiteral("help-about")), tr("About"));
     aboutAction->setIconVisibleInMenu(true);
-    aboutAction->setToolTip(tr("About Minimize2Tray: version, authors, license and project website."));
+    aboutAction->setToolTip(tr("About Windows2Tray: version, authors, license and project website."));
     connect(aboutAction, &QAction::triggered, this, &TrayIcon::requestAbout, Qt::QueuedConnection);
     m_menu->addSeparator();
     auto quitAction = m_menu->addAction(QIcon::fromTheme(QStringLiteral("application-exit")), tr("Quit"));
@@ -513,7 +513,7 @@ void TrayIcon::updateApplication() {
     }
     auto properties = m_windowProperties;
     properties[QStringLiteral("desktopFile")] = m_xdgName;
-    const auto service = Minimize2Tray::applicationService(properties);
+    const auto service = Windows2Tray::applicationService(properties);
     const QString newName = service ? service->name() : m_xdgName;
     if (m_appName != newName) {
         m_appName = newName;
@@ -541,7 +541,7 @@ void TrayIcon::updateApplication() {
     }
     if (!m_iconOverride.isEmpty()) {
         // An explicit override wins; missing/unreadable files display a clear fallback.
-        m_desktopIcon = Minimize2Tray::explicitTrayIcon(m_iconOverride);
+        m_desktopIcon = Windows2Tray::explicitTrayIcon(m_iconOverride);
         if (m_desktopIcon.pixmap(22, 22).isNull())
             m_desktopIcon = QIcon::fromTheme(QStringLiteral("application-x-executable"));
         m_desktopIconName.clear();

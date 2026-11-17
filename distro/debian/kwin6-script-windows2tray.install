@@ -1,0 +1,10 @@
+usr/share/kwin/scripts/windows2tray/
+usr/lib/*/qt6/qml/io/github/phobosk/windows2tray/
+usr/lib/*/qt6/plugins/kwin/effects/configs/kcm_windows2tray.so
+usr/share/doc/HTML/en/kwin-windows2tray/
+usr/share/doc/HTML/bg/kwin-windows2tray/
+usr/share/kwin-windows2tray/translations/
+usr/share/applications/io.github.phobosk.Windows2Tray.desktop
+usr/share/icons/hicolor/*/apps/io.github.phobosk.Windows2Tray.png
+usr/share/icons/hicolor/*/apps/io.github.phobosk.Windows2Tray-monochrome-light.png
+usr/share/icons/hicolor/*/apps/io.github.phobosk.Windows2Tray-monochrome-dark.png

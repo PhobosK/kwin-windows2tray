@@ -6,10 +6,11 @@
 
 class QObject;
 
-namespace Minimize2Tray {
-inline constexpr auto ScriptId = "com.github.luisbocanegra.minimize2tray";
-inline constexpr auto ConfigService = "com.github.luisbocanegra.Minimize2Tray.Configuration";
-inline constexpr auto ConfigGroup = "Script-com.github.luisbocanegra.minimize2tray";
+namespace Windows2Tray {
+inline constexpr auto ApplicationId = "io.github.phobosk.Windows2Tray";
+inline constexpr auto ScriptId = "windows2tray";
+inline constexpr auto ConfigService = "io.github.phobosk.Windows2Tray.Configuration";
+inline constexpr auto ConfigGroup = "Script-windows2tray";
 inline constexpr int MaxRules = 1024;
 
 QVariantMap windowProperties(QObject *window);
@@ -28,4 +29,4 @@ QString windowType(const QVariantMap &window);
 QString matchFailure(const QVariantMap &rule, const QVariantMap &window);
 QString ruleSummary(const QVariantMap &rule);
 QString searchText(const QVariantMap &rule);
-} // namespace Minimize2Tray
+} // namespace Windows2Tray
