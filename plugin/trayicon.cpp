@@ -452,8 +452,8 @@ void TrayIcon::initializeTrayIcon() {
     m_menu->addSeparator();
     auto quitAction = m_menu->addAction(QIcon::fromTheme(QStringLiteral("application-exit")), tr("Quit"));
     quitAction->setToolTip(tr(
-        "Request closing this window. Native Wayland windows use the matching KWin adapter when KDE disables closing. "
-        "This does not kill the application process or change KDE rules; the application may ignore the request."));
+        "Ask this window to close. If KDE blocks closing a native Wayland window, the matching KWin adapter can send "
+        "the close request. The application decides how to respond."));
     connect(quitAction, &QAction::triggered, this, [this]() { emit requestClose(m_windowId); }, Qt::QueuedConnection);
 
 #if KSTATUSNOTIFIERITEM_VERSION >= QT_VERSION_CHECK(6, 5, 0)

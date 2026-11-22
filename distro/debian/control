@@ -35,7 +35,10 @@ Depends: ${misc:Depends},
          libkf6kcmutils-bin (>= 6.0.0~),
          qml6-module-qtquick,
          khelpcenter
-Description: minimize windows to the system tray in KDE Plasma 6
- KWin script with a native tray plugin and configuration module, providing
- per-window startup, minimize and optional shortcut-based close actions.
- Developed and maintained by PhobosK, based on Luis Bocanegra's KWin Minimize2Tray.
+Description: hide and restore windows using the KDE Plasma 6 system tray
+ KWin Windows2Tray gives application windows their own tray icons.
+ Use rules to automate startup and minimization, or assign a shortcut
+ to hide matching windows when closing them. The package includes the
+ KWin script, native tray plugin, settings module and KHelpCenter manual.
+ .
+ Maintained by PhobosK, based on KWin Minimize2Tray by Luis Bocanegra.

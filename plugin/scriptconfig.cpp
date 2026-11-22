@@ -7,7 +7,6 @@
 #include "rules.h"
 #include "configmigration.h"
 #include "sessionprocess.h"
-#include "sessiontermination.h"
 #include "translation.h"
 #include <KSycoca>
 
@@ -20,6 +19,11 @@
 #include <QJsonObject>
 #include <QPluginLoader>
 #include <QFileInfo>
+#include <QFileSystemWatcher>
+#include <QEvent>
+#include <QMetaClassInfo>
+#include <QSet>
+#include <QQmlComponent>
 #include <QDir>
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -35,6 +39,27 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <optional>
+#include <utility>
+
+// Resolve the executable in the loaded QML module's directory, including staged/user installs.
+static QString recoveryHelperPath() {
+    const auto adapter = sessionProcessPluginPath();
+    if (adapter.isEmpty())
+        return {};
+    return QFileInfo(adapter).dir().filePath(QStringLiteral("windows2tray-tray-recovery"));
+}
+
+static QString recoveryUnavailableReason() {
+    if (!WINDOWS2TRAY_HAS_TRAY_RECOVERY)
+        return ScriptConfig::tr("This build does not include tray input recovery.");
+    if (!Windows2Tray::internalKWinPlatform() || qEnvironmentVariable("XDG_SESSION_TYPE") != QLatin1String("wayland"))
+        return ScriptConfig::tr("Tray input recovery requires a Plasma Wayland session.");
+    const QFileInfo helper(recoveryHelperPath());
+    if (!helper.isFile() || !helper.isExecutable())
+        return ScriptConfig::tr("The installed tray input recovery helper is missing or cannot be executed.");
+    return {};
+}
 
 ScriptConfig::ScriptConfig(QObject *parent) : QObject(parent), m_config(QStringLiteral("kwinrc")) {
     Windows2Tray::loadTranslations();
@@ -42,21 +67,23 @@ ScriptConfig::ScriptConfig(QObject *parent) : QObject(parent), m_config(QStringL
     m_recoveryTimer.setInterval(5000);
     connect(&m_recoveryTimer, &QTimer::timeout, this, &ScriptConfig::recoverTrayInput);
     connect(Windows2Tray::applicationIndexNotifier(), SIGNAL(changed()), this, SIGNAL(reconciliationRequested()));
+    connect(&m_sessionTermination, &SessionTermination::closingRequested, this, &ScriptConfig::sessionClosing);
     m_detectionTimer.setSingleShot(true);
     m_detectionTimer.setInterval(150000);
     connect(&m_detectionTimer, &QTimer::timeout, this, &ScriptConfig::finishWindowDetection);
     m_detectionWatcher.setConnection(QDBusConnection::sessionBus());
     m_detectionWatcher.setWatchMode(QDBusServiceWatcher::WatchForUnregistration);
     connect(&m_detectionWatcher, &QDBusServiceWatcher::serviceUnregistered, this, [this](const QString &owner) {
+        m_pendingDetections.remove(owner);
+        m_detectionWatcher.removeWatchedService(owner);
         if (owner == m_detectionOwner)
             finishWindowDetection();
     });
     connect(KSycoca::self(), &KSycoca::databaseChanged, this, &ScriptConfig::reconciliationRequested);
     m_reloadTimer.setSingleShot(true);
-    m_reloadTimer.setInterval(50);
     connect(&m_reloadTimer, &QTimer::timeout, this, &ScriptConfig::reload);
     const auto scheduleReload = [this]() {
-        if (!m_reloadTimer.isActive()) m_reloadTimer.start();
+        if (!m_reloadTimer.isActive()) m_reloadTimer.start(50);
     };
     connect(&m_watch, &KDirWatch::dirty, this, scheduleReload);
     connect(&m_watch, &KDirWatch::created, this, scheduleReload);
@@ -64,95 +91,183 @@ ScriptConfig::ScriptConfig(QObject *parent) : QObject(parent), m_config(QStringL
     for (const auto &path : QStandardPaths::standardLocations(QStandardPaths::GenericConfigLocation)) {
         m_watch.addFile(path + QStringLiteral("/kwinrc"));
     }
+    // Watch installed files for permission changes and their directory for
+    // package replacement. QFileSystemWatcher drops a file when it is removed.
+    const auto adapter = sessionProcessPluginPath();
+    if (Windows2Tray::internalKWinPlatform() && !adapter.isEmpty() &&
+        (WINDOWS2TRAY_HAS_TRAY_RECOVERY || WINDOWS2TRAY_HAS_SESSION_PROCESS)) {
+        auto files = new QFileSystemWatcher(this);
+        QStringList paths;
+        if (WINDOWS2TRAY_HAS_TRAY_RECOVERY)
+            paths.append(recoveryHelperPath());
+        if (WINDOWS2TRAY_HAS_SESSION_PROCESS)
+            paths.append(adapter);
+        const auto watchFiles = [files, paths]() {
+            for (const auto &path : paths)
+                if (QFileInfo(path).isFile() && !files->files().contains(path))
+                    files->addPath(path);
+        };
+        files->addPath(QFileInfo(adapter).absolutePath());
+        watchFiles();
+        const auto refresh = [this, watchFiles, scheduleReload]() {
+            watchFiles();
+            scheduleReload();
+            Q_EMIT featureAvailabilityChanged();
+        };
+        connect(files, &QFileSystemWatcher::directoryChanged, this, refresh);
+        connect(files, &QFileSystemWatcher::fileChanged, this, refresh);
+    }
     m_registered = QDBusConnection::sessionBus().registerObject(QStringLiteral("/Windows2Tray"), this,
-                                                                QDBusConnection::ExportScriptableSlots);
+                                                                QDBusConnection::ExportScriptableSlots | QDBusConnection::ExportScriptableSignals);
     if (!m_registered)
         Windows2Tray::log(QtWarningMsg, "ScriptConfig", "register-dbus", "failed", {}, 0,
                            QDBusConnection::sessionBus().lastError().message());
     reload();
 }
 
+// The old ID was shared with upstream. Identify the actual fork instance in this
+// compositor before asking that particular script to stop, even after a package swap.
+static QObject *residentFork(QObject *scripting, const QString &entryPoint) {
+    auto config = QDBusConnection::sessionBus().objectRegisteredAt(QStringLiteral("/Minimize2Tray"));
+    if (!config || config->thread() != scripting->thread() || !config->inherits("ScriptConfig"))
+        return nullptr;
+    const auto meta = config->metaObject();
+    const int interfaceIndex = meta->indexOfClassInfo("D-Bus Interface");
+    if (interfaceIndex < 0 ||
+        qstrcmp(meta->classInfo(interfaceIndex).value(), "com.github.luisbocanegra.Minimize2Tray") != 0)
+        return nullptr;
+
+    auto script = config->parent();
+    while (script && script->parent() != scripting)
+        script = script->parent();
+    if (!script || !script->inherits("KWin::DeclarativeScript"))
+        return nullptr;
+    const auto component = script->findChild<QQmlComponent *>(QString(), Qt::FindDirectChildrenOnly);
+    return component && component->url() == QUrl::fromLocalFile(entryPoint) ? script : nullptr;
+}
+
 void ScriptConfig::prepareRuntime() {
-    m_runtimeRequested = true;
-    if (m_preparing || m_ready)
-        return;
-    if (!Windows2Tray::internalKWinHost(QDBusConnection::sessionBus().objectRegisteredAt(QStringLiteral("/Scripting")))) {
-        finishPreparation(QStringLiteral("Window management is available only inside KWin"));
+    auto scripting = QDBusConnection::sessionBus().objectRegisteredAt(QStringLiteral("/Scripting"));
+    if (!Windows2Tray::internalKWinHost(scripting)) {
+        setRuntimeReady(false, QStringLiteral("Window management is available only inside KWin"));
         return;
     }
-    const auto legacy = Windows2Tray::legacyInstallation();
-    if (legacy != Windows2Tray::LegacyInstallation::PhobosK) {
-        // Original/ambiguous installations are never disabled, unloaded or removed.
-        if (legacy != Windows2Tray::LegacyInstallation::None)
-            Windows2Tray::log(QtWarningMsg, "ScriptConfig", "identity-migration", "conflict-warning", {}, 0,
-                QStringLiteral("An original or unidentified Minimize2Tray installation remains unchanged; running both scripts can conflict"));
-        if (m_error.isEmpty()) finishPreparation();
-        else finishPreparation(m_error);
-        return;
+    if (!m_scripting) {
+        m_scripting = scripting;
+        scripting->installEventFilter(this);
+        if (WINDOWS2TRAY_HAS_SESSION_PROCESS && Windows2Tray::internalKWinPlatform()) {
+            // KWin creates this control before Workspace. Each renderer restart replaces /Effects.
+            auto bus = QDBusConnection::sessionBus();
+            auto compositor = bus.objectRegisteredAt(QStringLiteral("/Compositor"));
+            const bool connected = compositor && compositor->thread() == thread() &&
+                compositor->inherits("KWin::CompositorDBusInterface") &&
+                connect(compositor, SIGNAL(compositingToggled(bool)), this, SLOT(compositingChanged(bool)));
+            if (!connected && !bus.connect(QStringLiteral("org.kde.KWin"), QStringLiteral("/Compositor"),
+                                           QStringLiteral("org.kde.kwin.Compositing"), QStringLiteral("compositingToggled"),
+                                           this, SLOT(compositingChanged(bool))))
+                Windows2Tray::log(QtWarningMsg, "ScriptConfig", "watch-compositor", "unavailable", {}, 0,
+                                   bus.lastError().message());
+        }
     }
-    QString error;
-    if (!m_error.isEmpty() || !Windows2Tray::retireLegacyConfiguration(m_config, error)) {
-        finishPreparation(m_error.isEmpty() ? error : m_error);
-        return;
-    }
-    m_preparing = true;
-    checkLegacyScript(3);
+    // Let KWin finish creating and parenting scripts before examining the resident ones.
+    scheduleRuntimeCheck();
 }
 
-void ScriptConfig::finishPreparation(const QString &error) {
-    m_preparing = false;
-    if (!error.isEmpty()) {
-        Windows2Tray::log(QtWarningMsg, "ScriptConfig", "identity-migration", "inactive", {}, 0, error);
-        return;
-    }
-    m_ready = true;
-    Q_EMIT readyChanged();
+void ScriptConfig::scheduleRuntimeCheck() {
+    if (m_reloadTimer.remainingTime() != 0)
+        m_reloadTimer.start(0);
 }
 
-void ScriptConfig::checkLegacyScript(int attempts) {
-    auto query = QDBusMessage::createMethodCall(
-        QStringLiteral("org.kde.KWin"), QStringLiteral("/Scripting"), QStringLiteral("org.kde.kwin.Scripting"),
-        QStringLiteral("isScriptLoaded"));
-    query.setArguments({QString::fromLatin1(Windows2Tray::LegacyScriptId)});
-    auto watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(query, 2000), this);
-    const auto finished = [this, watcher, attempts]() {
-        const QDBusPendingReply<bool> reply = *watcher;
-        watcher->deleteLater();
-        if (reply.isError()) {
-            finishPreparation(reply.error().message());
-            return;
+bool ScriptConfig::eventFilter(QObject *object, QEvent *event) {
+    if (object == m_scripting && (event->type() == QEvent::ChildAdded || event->type() == QEvent::ChildRemoved))
+        scheduleRuntimeCheck();
+    return QObject::eventFilter(object, event);
+}
+
+void ScriptConfig::setRuntimeReady(bool ready, const QString &error) {
+    if (m_runtimeError != error) {
+        m_runtimeError = error;
+        if (!error.isEmpty())
+            Windows2Tray::log(QtWarningMsg, "ScriptConfig", "identity-migration", "inactive", {}, 0, error);
+    }
+    if (m_ready != ready) {
+        m_ready = ready;
+        if (!ready) {
+            for (auto it = m_pendingDetections.cbegin(); it != m_pendingDetections.cend(); ++it)
+                m_detectionWatcher.removeWatchedService(it.key());
+            m_pendingDetections.clear();
+            finishWindowDetection();
         }
-        if (!reply.value()) {
-            finishPreparation();
-            return;
-        }
-        if (!attempts) {
-            finishPreparation(QStringLiteral("The previous script did not stop; disable it and retry"));
-            return;
-        }
-        auto stop = QDBusMessage::createMethodCall(
-            QStringLiteral("org.kde.KWin"), QStringLiteral("/Scripting"), QStringLiteral("org.kde.kwin.Scripting"),
-            QStringLiteral("unloadScript"));
-        stop.setArguments({QString::fromLatin1(Windows2Tray::LegacyScriptId)});
-        auto pending = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(stop, 2000), this);
-        const auto stopped = [this, pending, attempts]() {
-            const QDBusPendingReply<bool> reply = *pending;
-            pending->deleteLater();
-            if (reply.isError()) {
-                finishPreparation(reply.error().message());
-                return;
+        Q_EMIT readyChanged();
+        Q_EMIT featureAvailabilityChanged();
+    }
+}
+
+void ScriptConfig::checkLegacyScript(QString &busyLock) {
+    bool loaded = false;
+    const auto id = QString::fromLatin1(Windows2Tray::LegacyScriptId);
+    if (!QMetaObject::invokeMethod(m_scripting, "isScriptLoaded", Qt::DirectConnection, Q_RETURN_ARG(bool, loaded),
+                                   Q_ARG(QString, id))) {
+        setRuntimeReady(false, QStringLiteral("KWin could not confirm whether Minimize2Tray is loaded"));
+        return;
+    }
+    const bool enabled = KConfigGroup(&m_config, "Plugins").readEntry(id + QStringLiteral("Enabled"), false);
+    if (!loaded && !enabled) {
+        setRuntimeReady(true);
+        return;
+    }
+    QString entryPoint;
+    const auto installation = Windows2Tray::legacyInstallation(&entryPoint);
+    QPointer<QObject> previous;
+    if (loaded) {
+        if (installation == Windows2Tray::LegacyInstallation::PhobosK)
+            previous = residentFork(m_scripting, entryPoint);
+        if (!previous) {
+            // A declarative script can still be loading asynchronously.
+            for (auto child : m_scripting->children()) {
+                if (child->inherits("KWin::DeclarativeScript"))
+                    connect(child, SIGNAL(runningChanged(bool)), this, SLOT(scheduleRuntimeCheck()), Qt::UniqueConnection);
             }
-            // KWin schedules deletion. Confirm completion before creating shortcuts or tray items.
-            QTimer::singleShot(25, this, [this, attempts]() { checkLegacyScript(attempts - 1); });
-        };
-        if (pending->isFinished()) QTimer::singleShot(0, this, stopped);
-        else connect(pending, &QDBusPendingCallWatcher::finished, this, stopped);
-    };
-    if (watcher->isFinished()) QTimer::singleShot(0, this, finished);
-    else connect(watcher, &QDBusPendingCallWatcher::finished, this, finished);
+            setRuntimeReady(false, QStringLiteral("Minimize2Tray is loaded and its running copy could not be verified "
+                                                  "as the installed PhobosK fork. Disable it in KWin Scripts or start a fresh session"));
+            return;
+        }
+    }
+    if (installation == Windows2Tray::LegacyInstallation::PhobosK) {
+        // Preserve a working previous installation and its enabled flag if the data could not be saved.
+        // With no resident manager, manual shortcuts and any validated read-only rules can still work.
+        if (!m_error.isEmpty()) {
+            const auto detail = loaded ? QStringLiteral("Resolve the configuration error before retiring the running Minimize2Tray fork")
+                                       : QString();
+            setRuntimeReady(!loaded, detail);
+            return;
+        }
+        QString error;
+        if (!Windows2Tray::retireLegacyConfiguration(m_config, entryPoint, error, busyLock)) {
+            setRuntimeReady(false, error);
+            return;
+        }
+    }
+    if (!loaded) {
+        setRuntimeReady(true);
+        return;
+    }
+    setRuntimeReady(false);
+    if (previous && previous != m_stoppingLegacy) {
+        m_stoppingLegacy = previous;
+        if (!QMetaObject::invokeMethod(previous, "stop", Qt::DirectConnection)) {
+            m_stoppingLegacy.clear();
+            setRuntimeReady(false, QStringLiteral("KWin could not stop the verified Minimize2Tray fork. Disable it in KWin Scripts"));
+            return;
+        }
+        Windows2Tray::log(QtInfoMsg, "ScriptConfig", "stop-legacy-script", "requested");
+    }
+    // ChildRemoved schedules a fresh isScriptLoaded check after KWin processes deferred deletion.
 }
 
 ScriptConfig::~ScriptConfig() {
+    if (m_scripting)
+        m_scripting->removeEventFilter(this);
     finishWindowDetection();
     if (m_recoveryProcess) {
         m_recoveryProcess->setProperty("cancelled", true);
@@ -165,14 +280,49 @@ ScriptConfig::~ScriptConfig() {
     delete m_configDialog.data();
     delete m_aboutDialog.data();
     if (m_registered) {
+        Q_EMIT featureAvailabilityChanged();
         QDBusConnection::sessionBus().unregisterObject(QStringLiteral("/Windows2Tray"));
     }
+}
+
+QString ScriptConfig::logoutUnavailableReason() {
+    if (!WINDOWS2TRAY_HAS_SESSION_PROCESS)
+        return tr("This build does not include the native Wayland adapter.");
+    if (!Windows2Tray::internalKWinPlatform())
+        return tr("Quit on logout requires a Plasma Wayland session.");
+    if (!kernelSupportsProcessIdentity())
+        return tr("The running kernel cannot verify process handles for logout.");
+    QString error;
+    if (!loadProcessAdapter(error))
+        return tr("The native adapter could not be loaded for the running KWin version.");
+    return {};
+}
+
+QVariantMap ScriptConfig::featureAvailability() {
+    const auto logoutKey = QStringLiteral("terminateOnLogout");
+    const auto recoveryKey = QStringLiteral("recoverTrayInput");
+    if (!m_ready) {
+        const auto inactive = tr("Enable Windows2Tray in KWin Scripts to use this feature.");
+        return {{logoutKey, inactive}, {recoveryKey, inactive}};
+    }
+    auto logout = logoutUnavailableReason();
+    if (logout.isEmpty()) {
+        // The settings query can arrive before a queued compositor restart notification.
+        if (m_logoutRequested)
+            m_sessionTermination.observe(true);
+        const bool available = m_logoutRequested ? m_sessionTermination.observing() : SessionTermination::supported();
+        if (!available)
+            logout = tr("KWin session notifications are unavailable.");
+    }
+    return {{logoutKey, logout}, {recoveryKey, recoveryUnavailableReason()}};
 }
 
 void ScriptConfig::reload() {
     m_config.reparseConfiguration();
     auto rules = m_values.value(QStringLiteral("rules")).toList();
     QString error = m_error;
+    QString busyLock;
+    const char *settingsGroup = Windows2Tray::ConfigGroup;
     const KConfigGroup group(&m_config, Windows2Tray::ConfigGroup);
     Windows2Tray::setDebugLogging(group.readEntry("debugEnabled", false));
     Windows2Tray::setStartupTiming(group.readEntry("debugEnabled", false) && group.readEntry("startupDiagnostics", false));
@@ -181,10 +331,13 @@ void ScriptConfig::reload() {
     // their document changed; preserve the last valid rules on malformed edits.
     if (!m_hasRulesSource || !group.hasKey("rules") ||
         group.readEntry("rules", QString()) != m_rulesSource) {
-        const auto decoded = Windows2Tray::readRules(m_config, error);
-        if (error.isEmpty() || !m_values.contains(QStringLiteral("rules")))
-            rules = decoded;
-        const bool terminationEnabled =
+        const auto result = Windows2Tray::readRules(m_config);
+        error = result.error;
+        busyLock = result.busyLock;
+        settingsGroup = result.sourceGroup;
+        if (result.rules)
+            rules = *result.rules;
+        m_logoutRequested =
             WINDOWS2TRAY_HAS_SESSION_PROCESS && error.isEmpty() &&
             std::any_of(rules.cbegin(), rules.cend(), [](const auto &value) {
                 const auto rule = value.toMap();
@@ -192,38 +345,42 @@ void ScriptConfig::reload() {
                 return rule.value(QStringLiteral("enabled")).toBool() &&
                        behavior.value(QStringLiteral("terminateOnLogout")).toBool();
             });
-        if (!terminationEnabled) {
-            m_sessionTermination.reset();
-        } else if (!m_sessionTermination && Windows2Tray::internalKWinPlatform()) {
-            const auto bus = QDBusConnection::sessionBus();
-            auto source = bus.objectRegisteredAt(QStringLiteral("/Effects"));
-            auto notifications = bus.objectRegisteredAt(QStringLiteral("/Session"));
-            m_sessionTermination = std::make_unique<SessionTermination>(source, notifications, this);
-            connect(m_sessionTermination.get(), &SessionTermination::closingRequested, this,
-                    &ScriptConfig::sessionClosing);
-            if (!m_sessionTermination->available())
-                Windows2Tray::log(QtWarningMsg, "ScriptConfig", "session-watcher", "unavailable", {}, 0,
-                                   QStringLiteral("KWin session objects are not available yet"));
-        }
         m_hasRulesSource = group.hasKey("rules");
         m_rulesSource = group.readEntry("rules", QString());
     }
-    auto values = Windows2Tray::readSettings(m_config);
+    auto values = Windows2Tray::readSettings(m_config, settingsGroup);
     // Import can create the group during readRules; apply its debug preference immediately.
     Windows2Tray::setDebugLogging(values.value(QStringLiteral("debugEnabled")).toBool());
     Windows2Tray::setStartupTiming(values.value(QStringLiteral("startupDiagnostics")).toBool());
-    const bool recoverInput = WINDOWS2TRAY_HAS_TRAY_RECOVERY && values.value(QStringLiteral("recoverTrayInput")).toBool();
+    if (error != m_error) {
+        m_error = error;
+        if (!error.isEmpty()) {
+            Windows2Tray::log(QtWarningMsg, "ScriptConfig", "reload", "invalid-rules", {}, 0, error);
+        }
+    }
+    const bool recoverInput = values.value(QStringLiteral("recoverTrayInput")).toBool() && recoveryUnavailableReason().isEmpty();
+    values.insert(QStringLiteral("recoverTrayInput"), recoverInput);
+    values.insert(QStringLiteral("rules"), rules);
+    const bool changed = values != m_values;
+    m_values = values;
+    if (m_scripting)
+        checkLegacyScript(busyLock);
     const bool observeNative = recoverInput ||
         std::any_of(rules.cbegin(), rules.cend(), [](const auto &entry) {
             const auto rule = entry.toMap();
             return rule.value(QStringLiteral("enabled")).toBool() &&
                 rule.value(QStringLiteral("behavior")).toMap().value(QStringLiteral("skipNativeTray")).toBool();
         });
-    if (observeNative && !m_nativeTray) {
+    if (m_ready && observeNative && !m_nativeTray) {
         m_nativeTray = std::make_unique<NativeTrayMonitor>(this);
-        connect(m_nativeTray.get(), &NativeTrayMonitor::changed, this, &ScriptConfig::reconciliationRequested);
-    } else if (!observeNative) m_nativeTray.reset();
-    if (recoverInput && m_trayCount > 0) m_recoveryTimer.start();
+        connect(m_nativeTray.get(), &NativeTrayMonitor::changed, this, [this] {
+            if (isSignalConnected(QMetaMethod::fromSignal(&ScriptConfig::nativeTrayChanged)))
+                Q_EMIT nativeTrayChanged();
+            else
+                Q_EMIT reconciliationRequested(); // A resident older WindowManager.
+        });
+    } else if (!m_ready || !observeNative) m_nativeTray.reset();
+    if (m_ready && recoverInput && m_trayCount > 0) m_recoveryTimer.start();
     else {
         m_recoveryTimer.stop();
         if (m_recoveryProcess) {
@@ -231,42 +388,47 @@ void ScriptConfig::reload() {
             m_recoveryProcess->kill();
         }
     }
-    values.insert(QStringLiteral("rules"), rules);
-    const bool configChanged = values != m_values || error != m_error;
-    if (error != m_error) {
-        m_error = error;
-        if (!error.isEmpty()) {
-            Windows2Tray::log(QtWarningMsg, "ScriptConfig", "reload", "invalid-rules", {}, 0, error);
-        }
-    }
-    if (values != m_values) {
-        m_values = values;
+    updateSessionObservation();
+    if (changed)
         Q_EMIT valuesChanged();
+    // Listen only for the lock actually held by another writer. Watching our own
+    // acquisitions would feed every migration attempt back into this reload timer.
+    if (m_busyLock != busyLock) {
+        if (!m_busyLock.isEmpty())
+            m_watch.removeFile(m_busyLock);
+        m_busyLock = busyLock;
+        if (!m_busyLock.isEmpty())
+            m_watch.addFile(m_busyLock);
     }
-    const KConfigGroup plugins(&m_config, "Plugins");
-    const bool legacyEnabled = plugins.readEntry(QString::fromLatin1(Windows2Tray::LegacyScriptId) +
-                                                 QStringLiteral("Enabled"), false);
-    if (m_runtimeRequested && ((!m_ready && configChanged) ||
-        (legacyEnabled && Windows2Tray::legacyInstallation() == Windows2Tray::LegacyInstallation::PhobosK))) {
-        if (m_ready) {
-            m_ready = false;
-            Q_EMIT readyChanged();
-        }
-        prepareRuntime();
-    }
+    if (!m_busyLock.isEmpty() && !QFileInfo::exists(m_busyLock) && !m_reloadTimer.isActive())
+        m_reloadTimer.start(0); // The writer finished between tryLock and addFile.
+}
+
+void ScriptConfig::compositingChanged(bool) {
+    updateSessionObservation();
+    Q_EMIT featureAvailabilityChanged();
+}
+
+void ScriptConfig::updateSessionObservation() {
+    m_sessionTermination.observe(m_ready && m_logoutRequested &&
+                                 (m_sessionTermination.observing() || logoutUnavailableReason().isEmpty()));
 }
 
 void ScriptConfig::terminateSessionWindows(const QVariantList &windows) {
     // A source upgrade can leave an older adapter beside this plugin. Only a
     // build that includes its own adapter may use logout termination.
-    if (!WINDOWS2TRAY_HAS_SESSION_PROCESS || !m_sessionTermination || !m_sessionTermination->closing())
+    if (!m_ready || !m_error.isEmpty() || !WINDOWS2TRAY_HAS_SESSION_PROCESS ||
+        !m_sessionTermination.canTerminate())
         return;
     // Recheck persisted intent at the last possible moment, including a pending
     // watcher reload. Malformed rules never authorize process termination.
     KConfig config(QStringLiteral("kwinrc"));
     QString error;
-    const auto rules = Windows2Tray::readRules(config, error);
-    if (!error.isEmpty()) {
+    const KConfigGroup group(&config, Windows2Tray::ConfigGroup);
+    if (!group.hasKey("rules"))
+        return;
+    QVariantList rules;
+    if (!Windows2Tray::decodeRules(group.readEntry("rules", QString()), rules, error)) {
         Windows2Tray::log(QtWarningMsg, "ScriptConfig", "logout", "invalid-rules", {}, 0, error);
         return;
     }
@@ -275,7 +437,7 @@ void ScriptConfig::terminateSessionWindows(const QVariantList &windows) {
         Windows2Tray::log(QtWarningMsg, "ScriptConfig", "load-adapter", "failed", {}, 0, error);
         return;
     }
-    m_sessionTermination->terminate(windows, rules, *process);
+    m_sessionTermination.terminate(windows, rules, *process);
 }
 
 SessionProcess *ScriptConfig::loadProcessAdapter(QString &error) {
@@ -362,10 +524,15 @@ QStringList ScriptConfig::matchingRules(const QVariantMap &window) const {
     return matches;
 }
 
+bool ScriptConfig::hasNativeTray(const QVariantMap &window) const {
+    return m_nativeTray && m_nativeTray->hasNativeTray(window);
+}
+
 QVariantMap ScriptConfig::matchingBehavior(const QVariantMap &window) const {
     Windows2Tray::StartupSpan timing("initial rule processing", window.value(QStringLiteral("uuid")).toString());
     bool matched = false;
     bool effectiveMatch = false;
+    std::optional<bool> nativeTray; // Reuse the result for overlapping skip rules.
     bool autoPin = false;
     bool startInTray = false;
     bool startupProtection = false;
@@ -379,7 +546,12 @@ QVariantMap ScriptConfig::matchingBehavior(const QVariantMap &window) const {
             continue;
         matched = true;
         const auto behavior = rule.value(QStringLiteral("behavior")).toMap();
-        if (behavior.value(QStringLiteral("skipNativeTray")).toBool() && m_nativeTray && m_nativeTray->hasNativeTray(window)) continue;
+        if (behavior.value(QStringLiteral("skipNativeTray")).toBool()) {
+            if (!nativeTray.has_value())
+                nativeTray = hasNativeTray(window);
+            if (*nativeTray)
+                continue;
+        }
         effectiveMatch = true;
         const bool inherit = behavior.value(QStringLiteral("inheritStartup")).toBool();
         const auto global = m_values.value(QStringLiteral("startupAction")).toString();
@@ -401,28 +573,94 @@ QVariantMap ScriptConfig::matchingBehavior(const QVariantMap &window) const {
     // Explicit enable wins across matching rules; explicit disable overrides inherited defaults.
     const bool minimizeToTray = minimizeEnabled ||
         (!minimizeDisabled && (!matched || effectiveMatch) && m_values.value(QStringLiteral("hideOnMinimize")).toBool());
-    return {{QStringLiteral("matched"), matched},
-            {QStringLiteral("autoPin"), autoPin},
-            {QStringLiteral("startInTray"), startInTray},
-            {QStringLiteral("minimizeToTray"), minimizeToTray},
-            {QStringLiteral("iconOverride"), iconOverride},
-            {QStringLiteral("closeToTray"), closeToTray},
-            {QStringLiteral("startupProtection"), startupProtection}};
+    QVariantMap result{{QStringLiteral("matched"), matched},
+                       {QStringLiteral("autoPin"), autoPin},
+                       {QStringLiteral("startInTray"), startInTray},
+                       {QStringLiteral("minimizeToTray"), minimizeToTray},
+                       {QStringLiteral("iconOverride"), iconOverride},
+                       {QStringLiteral("closeToTray"), closeToTray},
+                       {QStringLiteral("startupProtection"), startupProtection}};
+    if (nativeTray.has_value())
+        result.insert(QStringLiteral("hasNativeTray"), *nativeTray);
+    return result;
+}
+
+// Check the broker's current configuration-name queue for each request. A KCM
+// can be a waiting activation host while another settings window owns the name.
+void ScriptConfig::replyToConfiguration(std::function<QVariant(bool)> result) {
+    const auto request = message();
+    const auto bus = connection();
+    setDelayedReply(true);
+    if (m_pendingConfigurationCalls >= 16 || !request.service().startsWith(QLatin1Char(':'))) {
+        result(false);
+        bus.send(request.createErrorReply(QDBusError::LimitsExceeded, QStringLiteral("Configuration request unavailable")));
+        return;
+    }
+    auto check = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"), QStringLiteral("/org/freedesktop/DBus"),
+                                                QStringLiteral("org.freedesktop.DBus"), QStringLiteral("ListQueuedOwners"));
+    check.setArguments({QString::fromLatin1(Windows2Tray::ConfigService)});
+    ++m_pendingConfigurationCalls;
+    auto watcher = new QDBusPendingCallWatcher(bus.asyncCall(check, 1000), this);
+    auto finish = [this, watcher, bus, request, result = std::move(result)] {
+        --m_pendingConfigurationCalls;
+        const QDBusPendingReply<QStringList> owners = *watcher;
+        watcher->deleteLater();
+        const bool allowed = !owners.isError() && owners.value().contains(request.service());
+        const auto value = result(allowed);
+        const auto reply = allowed ? request.createReply(QList<QVariant>{value})
+                                   : request.createErrorReply(QDBusError::AccessDenied,
+                                         QStringLiteral("A registered Windows2Tray configuration host is required"));
+        bus.send(reply);
+    };
+    if (watcher->isFinished())
+        QTimer::singleShot(0, this, finish);
+    else
+        connect(watcher, &QDBusPendingCallWatcher::finished, this, finish);
 }
 
 bool ScriptConfig::beginWindowDetection(const QString &token) {
+    return reserveWindowDetection(token);
+}
+
+bool ScriptConfig::reserveWindowDetection(const QString &token) {
+    if (calledFromDBus() && !m_ready) {
+        sendErrorReply(QDBusError::NotSupported, QStringLiteral("Window management is inactive"));
+        return false;
+    }
     if (!calledFromDBus() || token.size() != 36 || QUuid(token).isNull() || !m_detectionToken.isEmpty())
         return false;
-    m_detectionToken = token;
-    m_detectionOwner = message().service();
-    m_detectionWatcher.addWatchedService(m_detectionOwner);
-    m_detectionTimer.start();
-    Q_EMIT windowDetectionChanged(true);
-    return true;
+    const auto owner = message().service();
+    if (m_pendingDetections.contains(owner))
+        return false;
+    const auto sequence = ++m_detectionSequence;
+    m_pendingDetections.insert(owner, {token, sequence});
+    m_detectionWatcher.addWatchedService(owner);
+    replyToConfiguration([this, owner, token, sequence](bool allowed) {
+        // An editor can cancel or disconnect before the broker replies.
+        if (m_pendingDetections.value(owner).sequence != sequence)
+            return false;
+        m_pendingDetections.remove(owner);
+        if (!allowed || !m_ready || !m_detectionToken.isEmpty()) {
+            m_detectionWatcher.removeWatchedService(owner);
+            return false;
+        }
+        m_detectionToken = token;
+        m_detectionOwner = owner;
+        m_detectionTimer.start();
+        return true;
+    });
+    return false; // QtDBus delivers the delayed reply.
 }
 
 void ScriptConfig::endWindowDetection(const QString &token) {
-    if (token == m_detectionToken && calledFromDBus() && message().service() == m_detectionOwner)
+    if (!calledFromDBus() || token.isEmpty())
+        return;
+    const auto owner = message().service();
+    if (m_pendingDetections.value(owner).token == token) {
+        m_pendingDetections.remove(owner);
+        m_detectionWatcher.removeWatchedService(owner);
+    }
+    if (token == m_detectionToken && owner == m_detectionOwner)
         finishWindowDetection();
 }
 
@@ -433,12 +671,47 @@ void ScriptConfig::finishWindowDetection() {
     m_detectionWatcher.removeWatchedService(m_detectionOwner);
     m_detectionToken.clear();
     m_detectionOwner.clear();
-    Q_EMIT windowDetectionChanged(false);
+}
+
+QVariantList ScriptConfig::windowSnapshot(const QString &windowId) {
+    QVariantList result;
+    if (!m_ready)
+        return result;
+    QPointer<ScriptConfig> self(this);
+    auto *previous = std::exchange(m_windowReply, &result);
+    if (!windowId.isEmpty() && isSignalConnected(QMetaMethod::fromSignal(&ScriptConfig::windowRequested)))
+        Q_EMIT windowRequested(windowId);
+    else
+        Q_EMIT windowsRequested(); // A resident older WindowManager supplies the complete list.
+    if (!self)
+        return {};
+    m_windowReply = previous;
+    return m_ready ? result : QVariantList{};
 }
 
 QVariantList ScriptConfig::windows() {
-    Q_EMIT windowsRequested();
-    return m_windows;
+    if (!calledFromDBus())
+        return configurationWindows();
+    replyToConfiguration([this](bool allowed) { return allowed ? configurationWindows() : QVariantList{}; });
+    return {};
+}
+
+QVariantList ScriptConfig::configurationWindows() {
+    // Only these matching, preview and overlap fields are part of the KCM reply.
+    static const QSet<QString> fields{QStringLiteral("uuid"), QStringLiteral("resourceClass"),
+        QStringLiteral("resourceName"), QStringLiteral("desktopFile"), QStringLiteral("role"),
+        QStringLiteral("caption"), QStringLiteral("type"), QStringLiteral("hasTransientParent"),
+        QStringLiteral("modal"), QStringLiteral("specialWindow"), QStringLiteral("minimizable"), QStringLiteral("pid")};
+    auto windows = windowSnapshot();
+    for (auto &entry : windows) {
+        auto window = entry.toMap();
+        window.removeIf([](auto it) { return !fields.contains(it.key()); });
+        // The editor uses the PID only to warn about a matching application's native tray icon.
+        if (Windows2Tray::protectedWindow(window) || Windows2Tray::eligibleWindowType(window).isEmpty())
+            window.remove(QStringLiteral("pid"));
+        entry = window;
+    }
+    return windows;
 }
 
 void ScriptConfig::traceDiagnostic(const QString &event, const QString &window) {
@@ -446,7 +719,7 @@ void ScriptConfig::traceDiagnostic(const QString &event, const QString &window) 
 }
 void ScriptConfig::setTrayCount(int count) {
     m_trayCount = std::max(0, count);
-    if (WINDOWS2TRAY_HAS_TRAY_RECOVERY && m_trayCount && m_values.value(QStringLiteral("recoverTrayInput")).toBool()) {
+    if (m_ready && m_trayCount && m_values.value(QStringLiteral("recoverTrayInput")).toBool()) {
         if (!m_recoveryTimer.isActive()) m_recoveryTimer.start();
     } else {
         m_recoveryTimer.stop();
@@ -457,20 +730,18 @@ void ScriptConfig::setTrayCount(int count) {
     }
 }
 void ScriptConfig::recoverTrayInput() {
-    if (!WINDOWS2TRAY_HAS_TRAY_RECOVERY || !m_trayCount || !m_nativeTray || m_recoveryProcess || qEnvironmentVariable("XDG_SESSION_TYPE") != QLatin1String("wayland")) return;
-    const auto pids = m_nativeTray->proxyPids();
-    if (pids.isEmpty()) return;
-    const auto adapter = sessionProcessPluginPath();
-    if (adapter.isEmpty()) return; // Never search the working directory or PATH.
-    const auto executable = QFileInfo(adapter).dir().filePath(QStringLiteral("windows2tray-tray-recovery"));
+    if (!m_trayCount || !m_nativeTray || m_recoveryProcess)
+        return;
+    const auto executable = recoveryHelperPath();
     const QFileInfo helper(executable);
     if (!helper.isFile() || !helper.isExecutable()) {
-        const auto detail = QStringLiteral("Installed recovery helper is missing or not executable");
-        if (m_recoveryError != detail)
-            Windows2Tray::log(QtWarningMsg, "ScriptConfig", "input-recovery", "unavailable", {}, 0, detail);
-        m_recoveryError = detail;
+        Windows2Tray::log(QtWarningMsg, "ScriptConfig", "input-recovery", "unavailable", {}, 0,
+                           tr("The installed tray input recovery helper is missing or cannot be executed."));
+        reload();
         return;
     }
+    const auto pids = m_nativeTray->proxyPids();
+    if (pids.isEmpty()) return;
     auto process = new QProcess(QCoreApplication::instance());
     m_recoveryProcess = process;
     process->setProcessChannelMode(QProcess::ForwardedErrorChannel);
@@ -552,28 +823,40 @@ void ScriptConfig::showAbout() {
 }
 
 bool ScriptConfig::applyAutomaticRule(const QString &windowId, const QString &ruleId) {
+    if (!calledFromDBus())
+        return applySavedAutomaticRule(windowId, ruleId);
+    replyToConfiguration([this, windowId, ruleId](bool allowed) {
+        return allowed && applySavedAutomaticRule(windowId, ruleId);
+    });
+    return false;
+}
+
+bool ScriptConfig::applySavedAutomaticRule(const QString &windowId, const QString &ruleId) {
     if (QUuid(windowId).isNull() || QUuid(ruleId).isNull())
         return false;
     reload();
-    if (!m_error.isEmpty())
+    if (!m_ready || !m_error.isEmpty())
         return false;
     const auto rules = m_values.value(QStringLiteral("rules")).toList();
     const bool automatic = std::any_of(rules.cbegin(), rules.cend(), [&ruleId](const auto &entry) {
         const auto rule = entry.toMap();
         const auto behavior = rule.value(QStringLiteral("behavior")).toMap();
-        return rule.value(QStringLiteral("id")).toString() == ruleId &&
+        return rule.value(QStringLiteral("id")).toString() == ruleId && rule.value(QStringLiteral("autoCreated")).toBool() &&
                behavior.value(QStringLiteral("startInTray")).toBool() &&
                behavior.value(QStringLiteral("minimizeToTray")) == QLatin1String("enabled");
     });
     if (!automatic)
         return false;
-    for (const auto &entry : windows()) {
+    for (const auto &entry : windowSnapshot(windowId)) {
         const auto window = entry.toMap();
         if (window.value(QStringLiteral("uuid")).toString() == windowId && matchingRules(window).contains(ruleId)) {
+            QPointer<ScriptConfig> self(this);
             Q_EMIT automaticRuleCreated(windowId);
+            if (!self)
+                return false;
             // QML runs on this thread; read back the actual KWin state before
             // reporting success to the configuration host.
-            for (const auto &updated : windows()) {
+            for (const auto &updated : windowSnapshot(windowId)) {
                 const auto state = updated.toMap();
                 if (state.value(QStringLiteral("uuid")).toString() == windowId)
                     return state.value(QStringLiteral("minimized")).toBool();

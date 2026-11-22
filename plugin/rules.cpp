@@ -233,12 +233,15 @@ bool decodeRules(const QString &json, QVariantList &rules, QString &error) {
         error = reason;
         return false;
     };
-    if (json.size() > 1024 * 1024) {
-        return invalid(QCoreApplication::translate("Windows2Tray", "The rules exceed the 1 MiB size limit."));
-    }
+    // Older documents can gain default fields on each of up to 1024 rules.
+    // Reserve room for their schema-9 representation while bounding input before parsing.
+    constexpr qsizetype LegacyLimit = 1024 * 1024;
+    constexpr qsizetype CurrentLimit = 2 * LegacyLimit;
+    if (json.size() > CurrentLimit)
+        return invalid(QCoreApplication::translate("Windows2Tray", "The rules exceed the 2 MiB size limit."));
     const auto bytes = json.toUtf8();
-    if (bytes.size() > 1024 * 1024)
-        return invalid(QCoreApplication::translate("Windows2Tray", "The rules exceed the 1 MiB size limit."));
+    if (bytes.size() > CurrentLimit)
+        return invalid(QCoreApplication::translate("Windows2Tray", "The rules exceed the 2 MiB size limit."));
     QJsonParseError parseError;
     const auto doc = QJsonDocument::fromJson(bytes, &parseError);
     if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
@@ -253,6 +256,8 @@ bool decodeRules(const QString &json, QVariantList &rules, QString &error) {
         return invalid(QCoreApplication::translate("Windows2Tray", "Unsupported rule format or schema version."));
     }
     const int version = schema.toInt();
+    if (version < 9 && bytes.size() > LegacyLimit)
+        return invalid(QCoreApplication::translate("Windows2Tray", "The rules exceed the 1 MiB size limit."));
     const auto array = root.value(QStringLiteral("rules")).toArray();
     if (array.size() > MaxRules) {
         return invalid(QCoreApplication::translate("Windows2Tray", "There are too many rules (maximum 1024)."));
@@ -478,6 +483,8 @@ static QVariantList legacyRules(const KConfigGroup &group, QString &error) {
         return {};
     }
     QSet<QString> seen;
+    // A read-only class list can be reread before conversion is saved. Keep its rule IDs stable.
+    const QUuid urlNamespace(QStringLiteral("6ba7b811-9dad-11d1-80b4-00c04fd430c8"));
     // Tokenize without allocating a potentially huge list of empty comma-separated entries.
     for (const auto entry : QStringTokenizer{legacy, QLatin1Char(',')}) {
         const QString name = entry.trimmed().toString();
@@ -490,6 +497,9 @@ static QVariantList legacyRules(const KConfigGroup &group, QString &error) {
         }
         seen.insert(name);
         auto rule = newRule();
+        rule[QStringLiteral("id")] = QUuid::createUuidV5(urlNamespace,
+            QByteArrayLiteral("https://github.com/PhobosK/kwin-windows2tray/legacy-class/") + name.toUtf8())
+            .toString(QUuid::WithoutBraces);
         rule[QStringLiteral("createdAt")] = QVariant(); // Original creation time is unknown.
         auto behavior = rule.value(QStringLiteral("behavior")).toMap();
         behavior[QStringLiteral("inheritStartup")] = false;
@@ -515,53 +525,64 @@ static QVariantList legacyRules(const KConfigGroup &group, QString &error) {
     return rules;
 }
 
-QVariantList readRules(KConfig &config, QString &error) {
-    if (!migrateConfiguration(config, error))
-        return {};
-    error.clear();
-    KConfigGroup group(&config, ConfigGroup);
+std::optional<QVariantList> readStoredRules(const KConfigGroup &group, QString &warning) {
     QVariantList rules;
-    if (group.hasKey("rules")) {
+    QString error;
+    if (group.hasKey("rules"))
         decodeRules(group.readEntry("rules", QString()), rules, error);
-        return rules;
-    }
-    // Serialize migration with native configuration saves.
-    QDir().mkpath(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation));
-    QLockFile lock(configLockPath());
-    if (!lock.tryLock(0)) {
-        error = QCoreApplication::translate("Windows2Tray", "Another Windows2Tray window is updating the configuration. Try again.");
-        QString legacyError;
-        const auto fallback = legacyRules(group, legacyError);
-        if (!legacyError.isEmpty())
-            error = legacyError;
-        return fallback;
-    }
-    config.reparseConfiguration();
-    if (group.hasKey("rules")) {
-        decodeRules(group.readEntry("rules", QString()), rules, error);
-        return rules;
-    }
-    const QString legacy = group.readEntry("hideByDefaultClass", QString());
-    rules = legacyRules(group, error);
-    if (!error.isEmpty())
-        return {};
-    if (group.isEntryImmutable("rules") || !config.isConfigWritable(false)) {
-        error = QCoreApplication::translate("Windows2Tray", "The previous settings are read-only. They remain active, but could not be migrated.");
-        return rules;
-    }
-    if (!group.hasKey("legacyClassBackup")) {
-        group.writeEntry("legacyClassBackup", legacy);
-    }
-    group.writeEntry("rules", encodeRules(rules));
-    if (!config.sync()) {
-        config.markAsClean();
-        error = QCoreApplication::translate("Windows2Tray", "The previous settings could not be migrated. Check that kwinrc is writable.");
+    else if (group.hasKey("hideByDefaultClass"))
+        rules = legacyRules(group, error);
+    if (!error.isEmpty()) {
+        warning = error;
+        return std::nullopt;
     }
     return rules;
 }
 
-QVariantMap readSettings(KConfig &config) {
-    const KConfigGroup group(&config, ConfigGroup);
+RuleLoadResult readRules(KConfig &config) {
+    RuleLoadResult result;
+    const auto migration = migrateConfiguration(config, result.error, result.busyLock);
+    if (migration != MigrationResult::Current)
+        result.sourceGroup = LegacyConfigGroup;
+    if (migration == MigrationResult::Failed)
+        return result;
+
+    KConfigGroup group(&config, result.sourceGroup);
+    if (migration == MigrationResult::UseReadOnlyLegacy || group.hasKey("rules") || !group.hasKey("hideByDefaultClass")) {
+        result.rules = readStoredRules(group, result.error);
+        return result;
+    }
+    // Serialize conversion of the old class list with native configuration saves.
+    QDir().mkpath(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation));
+    QLockFile lock(configLockPath());
+    if (!tryConfigLock(lock, result.busyLock)) {
+        result.error = result.busyLock.isEmpty()
+            ? QCoreApplication::translate("Windows2Tray", "The previous settings could not be migrated. Check that kwinrc is writable.")
+            : QCoreApplication::translate("Windows2Tray", "Another Windows2Tray window is updating the configuration. Try again.");
+        result.rules = readStoredRules(group, result.error);
+        return result;
+    }
+    config.reparseConfiguration();
+    result.rules = readStoredRules(group, result.error);
+    if (!result.rules || group.hasKey("rules") || !group.hasKey("hideByDefaultClass"))
+        return result;
+    if (group.isEntryImmutable("rules") || !config.isConfigWritable(false)) {
+        result.error = QCoreApplication::translate("Windows2Tray", "The previous settings are read-only. They remain active, but could not be migrated.");
+        return result;
+    }
+    if (!group.hasKey("legacyClassBackup"))
+        group.writeEntry("legacyClassBackup", group.readEntry("hideByDefaultClass", QString()));
+    group.writeEntry("rules", encodeRules(*result.rules));
+    if (!config.sync()) {
+        config.markAsClean();
+        config.reparseConfiguration();
+        result.error = QCoreApplication::translate("Windows2Tray", "The previous settings could not be migrated. Check that kwinrc is writable.");
+    }
+    return result;
+}
+
+QVariantMap readSettings(KConfig &config, const char *groupName) {
+    const KConfigGroup group(&config, groupName);
     return {{QStringLiteral("debugEnabled"), group.readEntry("debugEnabled", false)},
             {QStringLiteral("startupDiagnostics"), group.readEntry("debugEnabled", false) && group.readEntry("startupDiagnostics", false)},
             {QStringLiteral("recoverTrayInput"), group.readEntry("recoverTrayInput", false)},
@@ -594,6 +615,16 @@ QString windowType(const QVariantMap &window) {
     }
 }
 
+QString eligibleWindowType(const QVariantMap &window) {
+    if (!window.value(QStringLiteral("minimizable")).toBool() ||
+        window.value(QStringLiteral("modal"), true).toBool() || window.value(QStringLiteral("specialWindow"), true).toBool())
+        return {};
+    const auto type = windowType(window);
+    if (type == QLatin1String("normal") || type == QLatin1String("dialog") || type == QLatin1String("utility"))
+        return type;
+    return {};
+}
+
 QString matchFailure(const QVariantMap &rule, const QVariantMap &window) {
     if (protectedWindow(window)) {
         return QCoreApplication::translate("Windows2Tray", "Protected configuration or system window");
@@ -601,14 +632,11 @@ QString matchFailure(const QVariantMap &rule, const QVariantMap &window) {
     if (!rule.value(QStringLiteral("enabled")).toBool()) {
         return QCoreApplication::translate("Windows2Tray", "Rule disabled");
     }
-    if (!window.contains(QStringLiteral("minimizable")) || !window.contains(QStringLiteral("modal")) ||
-        !window.contains(QStringLiteral("specialWindow"))) {
-        return QCoreApplication::translate("Windows2Tray", "Refresh with Windows2Tray enabled to verify eligibility");
-    }
-    const QString type = windowType(window);
-    if (!window.value(QStringLiteral("minimizable")).toBool() || window.value(QStringLiteral("modal")).toBool() ||
-        window.value(QStringLiteral("specialWindow")).toBool() ||
-        !QStringList{QStringLiteral("normal"), QStringLiteral("dialog"), QStringLiteral("utility")}.contains(type)) {
+    const auto type = eligibleWindowType(window);
+    if (type.isEmpty()) {
+        if (!window.contains(QStringLiteral("minimizable")) || !window.contains(QStringLiteral("modal")) ||
+            !window.contains(QStringLiteral("specialWindow")))
+            return QCoreApplication::translate("Windows2Tray", "Refresh with Windows2Tray enabled to verify eligibility");
         return QCoreApplication::translate("Windows2Tray", "Window cannot safely be minimized");
     }
     const auto match = rule.value(QStringLiteral("match")).toMap();

@@ -29,10 +29,10 @@ def prepare(args):
     version = metadata["KPlugin"]["Version"]
     source.require(isinstance(version, str) and re.fullmatch(source.CORE, version), "Version must be X.Y.Z.")
     suffix = version
-    if args.commit:
+    if args.commit is not None:
         source.require(re.fullmatch(r"[0-9a-fA-F]{40}", args.commit), "--commit requires a full 40-digit SHA.")
         suffix = args.commit.lower()
-    if args.sha256:
+    if args.sha256 is not None:
         source.require(source.DIGEST.fullmatch(args.sha256), "--sha256 requires a lowercase SHA-256 digest.")
     archive_name = f"kwin-windows2tray-{suffix}.tar.gz"
     archive_url = f"{REPOSITORY}/releases/download/v{version}/{archive_name}"
@@ -50,7 +50,7 @@ def prepare(args):
                 source.require(not args.commit, "Commit builds require --archive from that exact commit.")
                 source.download(archive_url, archive)
             checksum = source.digest(archive)
-            source.require(not args.sha256 or checksum == args.sha256, "Source archive checksum mismatch.")
+            source.require(args.sha256 is None or checksum == args.sha256, "Source archive checksum mismatch.")
             tree = source.extract(archive, work / "unpacked")
             source.require(tree.name == f"kwin-windows2tray-{suffix}", "Archive root does not match the selected source.")
             for name in ("CMakeLists.txt", "plugin/CMakeLists.txt", "plugin/configmodule.cpp",
@@ -58,11 +58,9 @@ def prepare(args):
                          "LICENSE", "README.md", "CONTRIBUTING.md"):
                 path = tree / name
                 source.require(path.is_file() and path.resolve().is_relative_to(tree), f"Missing/unsafe source file: {name}")
-            source.inspect_source(tree)  # Includes the installed application-icon resources.
-            selected = json.loads((tree / "package/metadata.json").read_text())["KPlugin"]
-            source.require(selected["Id"] == source.SCRIPT_ID and selected["Version"] == version, "Source identity/version mismatch.")
+            source.inspect_source(tree, version)
             if args.format == "arch":
-                recipe = (PACKAGING / "arch/PKGBUILD").read_text()
+                recipe = source.local_input(PACKAGING, "arch/PKGBUILD").read_text()
                 source.require(f"pkgver={version}\n" in recipe, "PKGBUILD version mismatch.")
                 recipe = replace_once(recipe, '_source_sha256=\'\'', f"_source_sha256='{checksum}'")
                 recipe = replace_once(recipe, '_source_name="kwin-windows2tray-${pkgver}.tar.gz"', f"_source_name='{archive_name}'")
@@ -71,14 +69,15 @@ def prepare(args):
                 shutil.copyfile(archive, output / archive_name)
             else:
                 overlay = output / "overlay"
-                shutil.copytree(PACKAGING / "gentoo", overlay)
-                package = overlay / "kde-misc" / NAME
-                recipe_path = package / f"{NAME}-{version}.ebuild"
-                source.require(recipe_path.is_file(), "Ebuild version mismatch.")
-                recipe = recipe_path.read_text()
+                package_dir = f"kde-misc/{NAME}"
+                ebuild = f"{package_dir}/{NAME}-{version}.ebuild"
+                recipe = source.local_input(PACKAGING / "gentoo", ebuild).read_text()
                 recipe = replace_once(recipe, 'SRC_URI="${HOMEPAGE}/releases/download/v${PV}/kwin-windows2tray-${PV}.tar.gz"', f'SRC_URI="{archive_url}"')
                 recipe = replace_once(recipe, 'S="${WORKDIR}/kwin-windows2tray-${PV}"', f'S="${{WORKDIR}}/kwin-windows2tray-{suffix}"')
-                recipe_path.write_text(recipe)
+                source.copy_recipe_files(PACKAGING / "gentoo", overlay, (
+                    "metadata/layout.conf", "profiles/repo_name", f"{package_dir}/metadata.xml", ebuild,
+                ), rendered={ebuild: recipe.encode("utf-8")})
+                package = overlay / package_dir
                 contents = archive.read_bytes()
                 (package / "Manifest").write_text(
                     f"DIST {archive_name} {len(contents)} BLAKE2B {hashlib.blake2b(contents).hexdigest()} SHA512 {hashlib.sha512(contents).hexdigest()}\n"

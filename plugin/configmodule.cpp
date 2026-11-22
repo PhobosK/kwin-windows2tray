@@ -26,7 +26,10 @@
 #include <QComboBox>
 #include <QDBusArgument>
 #include <QDBusConnection>
+#include <QDBusReply>
 #include <QDBusMessage>
+#include <QDBusServiceWatcher>
+#include <QTextDocumentFragment>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDialog>
@@ -70,6 +73,7 @@
 #include <QUuid>
 #include <QVBoxLayout>
 #include <QWheelEvent>
+#include <QWindow>
 #include <algorithm>
 #include <functional>
 #include <memory>
@@ -88,6 +92,45 @@ template <typename Handler> void whenFinished(QDBusPendingCallWatcher *watcher, 
 QString toolTipText(const QString &text) {
     return QStringLiteral("<qt>") + text.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br/>")) +
            QStringLiteral("</qt>");
+}
+
+// Keep the original help when a runtime capability disappears or returns.
+void setFeatureAvailability(QCheckBox *box, const QString &reason) {
+    if (!box->property("availableToolTip").isValid())
+        box->setProperty("availableToolTip", box->toolTip());
+    const auto help = box->property("availableToolTip").toString();
+    box->setEnabled(reason.isEmpty());
+    box->setToolTip(reason.isEmpty() ? help : QStringLiteral("<qt><b><font color=\"red\">") +
+        reason.toHtmlEscaped() + QStringLiteral("</font></b><br/>") + help.mid(4));
+}
+
+// Replacement retains a dormant setting for an existing rule ID. In Add mode
+// a changed copy receives a new ID and keeps its own backup value.
+QHash<QUuid, bool> logoutSettings(const QVariantList &rules) {
+    QHash<QUuid, bool> settings;
+    for (const auto &entry : rules) {
+        const auto rule = entry.toMap();
+        settings.insert(QUuid(rule.value(QStringLiteral("id")).toString()),
+                        rule.value(QStringLiteral("behavior")).toMap().value(QStringLiteral("terminateOnLogout")).toBool());
+    }
+    return settings;
+}
+
+bool preserveLogoutSettings(QVariantList &rules, const QHash<QUuid, bool> &stored) {
+    bool changed = false;
+    const auto key = QStringLiteral("terminateOnLogout");
+    for (auto &entry : rules) {
+        auto rule = entry.toMap();
+        const auto saved = stored.constFind(QUuid(rule.value(QStringLiteral("id")).toString()));
+        auto behavior = rule.value(QStringLiteral("behavior")).toMap();
+        if (saved == stored.cend() || behavior.value(key).toBool() == saved.value())
+            continue;
+        behavior.insert(key, saved.value());
+        rule.insert(QStringLiteral("behavior"), behavior);
+        entry = rule;
+        changed = true;
+    }
+    return changed;
 }
 
 void comboToolTips(QComboBox *combo, const QStringList &help) {
@@ -521,77 +564,189 @@ class RuleDelegate : public QStyledItemDelegate {
     void deleteRequested(const QString &id);
 };
 
+QDBusMessage busNameRequest(const QString &method, const QString &name) {
+    auto call = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"), QStringLiteral("/org/freedesktop/DBus"),
+                                               QStringLiteral("org.freedesktop.DBus"), method);
+    call << name;
+    return call;
+}
+
+enum BusNameReply : uint { PrimaryOwner = 1, InQueue = 2 };
+QDBusReply<uint> requestBusName(const QDBusConnection &bus, const QString &name, bool queue) {
+    auto request = busNameRequest(QStringLiteral("RequestName"), name);
+    request << (queue ? 0u : 4u); // DBUS_NAME_FLAG_DO_NOT_QUEUE
+    return bus.call(request, QDBus::Block, 1000);
+}
+
+// KWin Scripts opens an unparented KCMultiDialog. Remember its actual
+// launching page at construction, while that window still has focus.
+QWidget *scriptsLauncherPage(const KPluginMetaData &data, const QVariantList &args) {
+    if (args.size() < 2 || args.at(0).toString() != data.pluginId() || args.at(1) != QLatin1String("KWin/Script"))
+        return nullptr;
+    auto host = QApplication::activeWindow();
+    if (host) {
+        const auto modules = host->findChildren<KCModule *>();
+        for (auto module : modules) {
+            if (module->metaData().pluginId() == QLatin1String("kcm_kwin_scripts") &&
+                module->widget()->isVisible() && module->widget()->window() == host)
+                return module->widget();
+        }
+    }
+    return nullptr;
+}
+
 class WindowPicker : public QObject {
   public:
     using Finished = std::function<void(const QDBusPendingReply<QVariantMap> &)>;
-    WindowPicker(QObject *context, Finished finished) : QObject(context), finished(std::move(finished)) {
-        for (auto window : QApplication::topLevelWidgets()) {
-            if (window->isWindow() && window->isVisible() && !window->isMinimized() &&
-                window->windowType() != Qt::ToolTip && window->windowType() != Qt::Popup) {
-                visibleWindows.append(window);
-                window->hide();
-            }
-        }
-        token = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        auto begin = runtimeCall(QStringLiteral("beginWindowDetection"));
-        auto watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(begin, 3000), this);
+    WindowPicker(QObject *context, QWidget *origin, QWidget *launcherPage, const QDBusConnection &bus, Finished finished)
+        : QObject(context), bus(bus), origin(origin), launcherPage(launcherPage),
+          token(QUuid::createUuid().toString(QUuid::WithoutBraces)), finished(std::move(finished)) {
+        // Older runtimes hid every settings window on beginWindowDetection.
+        auto begin = runtimeCall(QStringLiteral("reserveWindowDetection"));
+        auto watcher = new QDBusPendingCallWatcher(bus.asyncCall(begin, 3000), this);
         whenFinished(watcher, this, [this](QDBusPendingCallWatcher *watcher) {
             const QDBusPendingReply<bool> reply = *watcher;
             watcher->deleteLater();
             if (!reply.isError() && !reply.value()) {
-                restore();
-                const QDBusPendingReply<QVariantMap> failure(QDBusMessage::createError(
-                    QDBusError::Failed, QObject::tr("Another window selection is already running. Finish it first.")));
-                this->finished(failure);
-                deleteLater();
+                fail(busyError());
                 return;
             }
+            if (reply.isError()) {
+                const auto type = reply.error().type();
+                if (type != QDBusError::UnknownMethod && type != QDBusError::UnknownObject &&
+                    type != QDBusError::UnknownInterface && type != QDBusError::ServiceUnknown &&
+                    type != QDBusError::AccessDenied && type != QDBusError::NotSupported) {
+                    fail(reply.error());
+                    return;
+                }
+                // Serialize current editors even when the runtime is older or disabled.
+                const auto error = reserveFallback();
+                if (error.isValid()) {
+                    fail(error);
+                    return;
+                }
+            }
+            if (!hideHosts())
+                return;
             // Allow minimization/visibility changes to reach the compositor before picking.
             QTimer::singleShot(200, this, [this]() {
                 auto pick =
                     QDBusMessage::createMethodCall(QStringLiteral("org.kde.KWin"), QStringLiteral("/KWin"),
                                                    QStringLiteral("org.kde.KWin"), QStringLiteral("queryWindowInfo"));
-                auto watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(pick, 120000), this);
+                auto watcher = new QDBusPendingCallWatcher(this->bus.asyncCall(pick, 120000), this);
                 whenFinished(watcher, this, [this](QDBusPendingCallWatcher *watcher) {
                     const QDBusPendingReply<QVariantMap> reply = *watcher;
                     watcher->deleteLater();
-                    restore();
-                    this->finished(reply);
-                    deleteLater();
+                    complete(reply);
                 });
             });
         });
     }
-    ~WindowPicker() override { restore(); }
+    ~WindowPicker() override { restore(true); }
 
   private:
+    static QDBusError busyError() {
+        return QDBusError(QDBusError::Failed, QObject::tr("Another window selection is already running. Finish it first."));
+    }
+    static QString pickerService() { return QString::fromLatin1(ConfigService) + QStringLiteral(".WindowSelection"); }
+    QDBusError reserveFallback() {
+        // A separate connection releases this picker's name even after a lost reply.
+        fallbackBus.emplace(QDBusConnection::connectToBus(QDBusConnection::SessionBus, token));
+        const auto reply = requestBusName(*fallbackBus, pickerService(), false);
+        if (!reply.isValid())
+            return reply.error();
+        return reply.value() == PrimaryOwner ? QDBusError() : busyError();
+    }
+    bool hideHosts() {
+        if (!origin)
+            return true;
+        // Resolve only parent links between widgets in this process. KWin's
+        // other settings windows have independent visibility and ownership.
+        const auto topLevels = QApplication::topLevelWidgets();
+        QSet<QWidget *> visited;
+        for (auto w = origin->window(); w && !visited.contains(w);) {
+            visited.insert(w);
+            if (w->isVisible() && !w->isMinimized())
+                visibleWindows.prepend(w);
+            if (auto parent = w->parentWidget()) {
+                w = parent->window();
+            } else {
+                const auto handle = w->windowHandle();
+                const auto transient = handle ? handle->transientParent() : nullptr;
+                w = nullptr;
+                if (transient) {
+                    for (auto candidate : topLevels) {
+                        if (candidate->windowHandle() == transient) {
+                            w = candidate;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        // The user can navigate away from KWin Scripts while this editor is open.
+        if (launcherPage && launcherPage->isVisible()) {
+            auto host = launcherPage->window();
+            if (!visited.contains(host) && !host->isMinimized())
+                visibleWindows.prepend(host);
+        }
+        QPointer<WindowPicker> self(this);
+        const auto hosts = visibleWindows;
+        for (auto it = hosts.crbegin(); it != hosts.crend(); ++it) {
+            if (*it)
+                (*it)->hide();
+            // A host's synchronous hide handler can close the owning editor.
+            if (!self)
+                return false;
+        }
+        return true;
+    }
+    void fail(const QDBusError &error) {
+        complete(QDBusPendingReply<QVariantMap>(QDBusMessage::createError(error)));
+    }
+    void complete(const QDBusPendingReply<QVariantMap> &reply) {
+        QPointer<WindowPicker> self(this);
+        restore();
+        if (!self)
+            return;
+        auto callback = std::move(finished);
+        deleteLater();
+        callback(reply);
+    }
     QDBusMessage runtimeCall(const QString &method) const {
         auto call = QDBusMessage::createMethodCall(QStringLiteral("org.kde.KWin"), QStringLiteral("/Windows2Tray"),
                                                    QStringLiteral("io.github.phobosk.Windows2Tray"), method);
         call.setArguments({token});
         return call;
     }
-    void restore() {
+    void restore(bool duringTeardown = false) {
         if (!token.isEmpty()) {
-            QDBusConnection::sessionBus().asyncCall(runtimeCall(QStringLiteral("endWindowDetection")));
+            bus.asyncCall(runtimeCall(QStringLiteral("endWindowDetection")));
             token.clear();
         }
+        if (fallbackBus) {
+            fallbackBus->asyncCall(busNameRequest(QStringLiteral("ReleaseName"), pickerService()), 1000);
+            QDBusConnection::disconnectFromBus(fallbackBus->name());
+            fallbackBus.reset();
+        }
         // Restore parents before their modal children, without altering pre-minimized windows.
-        std::sort(visibleWindows.begin(), visibleWindows.end(), [](const auto &a, const auto &b) {
-            const auto depth = [](QWidget *w) {
-                int n = 0;
-                for (; w; w = w->parentWidget())
-                    ++n;
-                return n;
-            };
-            return depth(a.data()) < depth(b.data());
-        });
         const auto windows = visibleWindows;
         visibleWindows.clear();
-        for (const auto &window : windows)
-            if (window)
+        for (const auto &window : windows) {
+            if (!window)
+                continue;
+            // A QWidget's children are destroyed before its QPointer is cleared.
+            // Queued calls survive only for hosts that outlive picker teardown.
+            if (duringTeardown)
+                QTimer::singleShot(0, window, &QWidget::show);
+            else
                 window->show();
+        }
     }
+    QDBusConnection bus;
+    QPointer<QWidget> origin;
+    QPointer<QWidget> launcherPage;
+    std::optional<QDBusConnection> fallbackBus;
     QList<QPointer<QWidget>> visibleWindows;
     QEventLoopLocker locker;
     QString token;
@@ -608,7 +763,7 @@ class InfoIcon final : public QWidget {
         setObjectName(source->objectName() + QStringLiteral("Info"));
         setFixedSize(16, 16);
         setCursor(Qt::WhatsThisCursor);
-        setToolTip(source->toolTip());
+        updateHelp();
         setAccessibleName(QObject::tr("Information"));
         source->installEventFilter(this);
     }
@@ -621,12 +776,22 @@ class InfoIcon final : public QWidget {
     }
     bool eventFilter(QObject *, QEvent *event) override {
         // Suggestions can change a property's tooltip while the editor is open.
-        if (event->type() == QEvent::ToolTipChange)
-            setToolTip(m_source->toolTip());
+        if (event->type() == QEvent::ToolTipChange || event->type() == QEvent::EnabledChange)
+            updateHelp();
         return false;
     }
 
   private:
+    void focusInEvent(QFocusEvent *event) override {
+        QWidget::focusInEvent(event);
+        QToolTip::showText(mapToGlobal(rect().bottomLeft()), toolTip(), this);
+    }
+    void updateHelp() {
+        setToolTip(m_source->toolTip());
+        setFocusPolicy(m_source->isEnabled() ? Qt::NoFocus : Qt::TabFocus);
+        setAccessibleDescription(QTextDocumentFragment::fromHtml(toolTip()).toPlainText());
+        parentWidget()->setToolTip(m_source->isEnabled() ? QString() : toolTip());
+    }
     QWidget *m_source;
 };
 
@@ -653,7 +818,8 @@ class MatchComboBox final : public QComboBox {
 class RuleDialog : public QDialog {
     Q_OBJECT
   public:
-    RuleDialog(const QVariantMap &rule, QWidget *parent) : QDialog(parent), m_rule(rule) {
+    RuleDialog(const QVariantMap &rule, QWidget *parent, QWidget *launcherPage, const QDBusConnection &bus)
+        : QDialog(parent), m_rule(rule), m_launcherPage(launcherPage), m_bus(bus) {
         setObjectName(QStringLiteral("ruleEditor"));
         setWindowTitle(tr("Edit Rule — KWin Windows2Tray"));
         setWindowModality(Qt::WindowModal);
@@ -729,7 +895,7 @@ class RuleDialog : public QDialog {
         m_minimize->setObjectName(QStringLiteral("minimizeToTray"));
         m_minimize->setToolTip(
             toolTipText(tr("On hides matching windows in the tray when minimized. Off keeps ordinary "
-                           "minimization. Use global follows Hide on minimize on the Tray & badges page.")));
+                           "minimization. Use global Hide on minimize setting follows the choice on the Tray & badges page.")));
         m_minimize->addItem(tr("Use global Hide on minimize setting"), QStringLiteral("inherit"));
         m_minimize->addItem(tr("On"), QStringLiteral("enabled"));
         m_minimize->addItem(tr("Off"), QStringLiteral("disabled"));
@@ -757,23 +923,13 @@ class RuleDialog : public QDialog {
         m_quitOnLogout->setObjectName(QStringLiteral("terminateOnLogout"));
         m_quitOnLogout->setChecked(behavior.value(QStringLiteral("terminateOnLogout")).toBool());
         m_quitOnLogout->setToolTip(
-            toolTipText(tr("During logout, restart or shutdown, send SIGTERM if KDE has disabled closing "
-                           "for a matching window. This terminates its whole process, possibly without "
-                           "save prompts. Requires a verified native Wayland process, Linux 6.13+ and "
-                           "an adapter built for the running KWin. Processes sharing protected or unmatched windows, "
-                           "and XWayland windows, are "
-                           "left alone. Cancelling logout cannot restore a terminated application.")));
+            toolTipText(tr("During logout, restart or shutdown, send SIGTERM to a verified native Wayland process "
+                           "if KDE blocks closing a matching window. Save your work first because the signal can end the "
+                           "process and all its windows without a save prompt. An application that exits stays closed "
+                           "if you cancel logout. Windows2Tray skips processes with protected or unmatched windows. "
+                           "Requires Linux 6.13 or later and an adapter built for your running KWin version.")));
         actions->addRow(QString(), withInfo(m_quitOnLogout));
-#if !WINDOWS2TRAY_HAS_SESSION_PROCESS
-        // Preserve imported settings, but still allow disabling an existing opt-in.
-        m_quitOnLogout->setEnabled(m_quitOnLogout->isChecked());
-        connect(m_quitOnLogout, &QCheckBox::toggled, this, [this](bool enabled) {
-            if (!enabled)
-                m_quitOnLogout->setEnabled(false);
-        });
-        actions->addRow(QString(),
-                        plainLabel(tr("Quit on logout is unavailable: this build has no matching KWin adapter.")));
-#endif
+
         m_iconEnabled = new QCheckBox(tr("Override the tray icon"));
         m_iconEnabled->setObjectName(QStringLiteral("iconOverrideEnabled"));
         m_iconEnabled->setToolTip(
@@ -1124,6 +1280,14 @@ class RuleDialog : public QDialog {
         m_suggestionNotice->setVisible(suggested);
     }
 
+    void setLogoutAvailability(const QString &reason, const QHash<QUuid, bool> &stored = {}) {
+        if (!reason.isEmpty()) {
+            const bool original = m_rule.value(QStringLiteral("behavior")).toMap().value(QStringLiteral("terminateOnLogout")).toBool();
+            m_quitOnLogout->setChecked(stored.value(QUuid(m_rule.value(QStringLiteral("id")).toString()), original));
+        }
+        setFeatureAvailability(m_quitOnLogout, reason);
+    }
+
     QVariantMap rule() const {
         auto result = m_rule;
         result[QStringLiteral("title")] = m_title->text().trimmed();
@@ -1204,7 +1368,7 @@ class RuleDialog : public QDialog {
         m_detect->setEnabled(false);
         setMessage(m_error, tr("Select a window with the crosshair. Press Escape to cancel."));
         QTimer::singleShot(m_delay->value() * 1000, this, [this]() {
-            new WindowPicker(this, [this](const QDBusPendingReply<QVariantMap> &reply) {
+            new WindowPicker(this, this, m_launcherPage, m_bus, [this](const QDBusPendingReply<QVariantMap> &reply) {
                 show();
                 raise();
                 activateWindow();
@@ -1237,16 +1401,17 @@ class RuleDialog : public QDialog {
         auto message = QDBusMessage::createMethodCall(QStringLiteral("org.kde.KWin"), QStringLiteral("/Windows2Tray"),
                                                       QStringLiteral("io.github.phobosk.Windows2Tray"),
                                                       QStringLiteral("windows"));
-        auto watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(message, 3000), this);
+        auto watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(message, 3000), this);
         whenFinished(watcher, this, [this](QDBusPendingCallWatcher *watcher) {
             const QDBusPendingReply<QVariantList> reply = *watcher;
             watcher->deleteLater();
             m_previewPending = false;
+            m_windows.clear();
             if (reply.isError()) {
-                m_previewNote = tr("Enable Windows2Tray to preview open windows. Detection still works while the "
-                                   "script is disabled.");
+                m_previewNote = reply.error().type() == QDBusError::AccessDenied
+                    ? tr("Window preview requires a registered settings window. Close and reopen Windows2Tray settings.")
+                    : tr("Enable Windows2Tray to preview open windows. Detection still works while the script is disabled.");
             } else {
-                m_windows.clear();
                 for (const auto &entry : reply.value()) {
                     const auto info = entry.metaType().id() == qMetaTypeId<QDBusArgument>()
                                           ? qdbus_cast<QVariantMap>(entry)
@@ -1439,6 +1604,8 @@ class RuleDialog : public QDialog {
 
   private:
     QVariantMap m_rule;
+    QPointer<QWidget> m_launcherPage;
+    QDBusConnection m_bus;
     QVariantMap m_initialRule;
     QLabel *m_autoCreatedNotice;
     QLabel *m_suggestionNotice;
@@ -1473,12 +1640,11 @@ class Windows2TrayConfig : public KCModule {
     Q_CLASSINFO("D-Bus Interface", "io.github.phobosk.Windows2Tray.Configuration")
   public:
     Windows2TrayConfig(QObject *parent, const KPluginMetaData &data, const QVariantList &args)
-        : KCModule(parent, data), m_config(QStringLiteral("kwinrc")) {
+        : KCModule(parent, data), m_config(QStringLiteral("kwinrc")), m_launcherPage(scriptsLauncherPage(data, args)),
+          m_bus(QDBusConnection::connectToBus(QDBusConnection::SessionBus, QUuid::createUuid().toString())) {
         Windows2Tray::loadTranslations();
         // Brand this module and its child dialogs without changing the host application.
         widget()->setWindowIcon(QIcon::fromTheme(QString::fromLatin1(ApplicationId)));
-        QString migrationError;
-        migrateConfiguration(m_config, migrationError);
         setButtons(Help | Apply | Default);
         auto outer = new QVBoxLayout(widget());
         outer->setContentsMargins(16, 16, 16, 16);
@@ -1599,8 +1765,8 @@ class Windows2TrayConfig : public KCModule {
                            "windows without a matching rule. A rule’s On or Off setting overrides this default.")));
         trayLayout->addWidget(m_hide);
         trayLayout->addWidget(
-            plainLabel(tr("Default for rules using ‘Use global setting’ and for manually pinned windows "
-                          "without a matching rule. Per-rule On or Off overrides this default.")));
+            plainLabel(tr("Applies to rules that use the global minimize setting and to manually pinned windows "
+                          "without a matching rule. A rule’s On or Off choice takes priority.")));
         m_dot = new QCheckBox(tr("Counter as dot"));
         m_dot->setObjectName(QStringLiteral("countUseDot"));
         m_dot->setToolTip(
@@ -1632,20 +1798,16 @@ class Windows2TrayConfig : public KCModule {
         m_timing->setToolTip(toolTipText(tr("With debug logging enabled, record bounded timing for initial rule processing, tray item creation and launcher metadata resolution, plus window removal events. Window titles are not logged.")));
         auto timingRow = new QHBoxLayout; timingRow->addSpacing(24); timingRow->addWidget(m_timing); advancedLayout->addLayout(timingRow);
         connect(m_debug, &QCheckBox::toggled, this, [this](bool enabled) {
-            m_timing->setEnabled(enabled);
+            m_timing->setEnabled(enabled && !KConfigGroup(&m_config, ConfigGroup).isEntryImmutable("startupDiagnostics"));
             if (!enabled) m_timing->setChecked(false);
         });
         m_recoverInput = new QCheckBox(tr("Recover stale XEmbed tray input (Wayland)"));
         m_recoverInput->setObjectName(QStringLiteral("recoverTrayInput"));
-        m_recoverInput->setToolTip(toolTipText(tr("Off by default. While Windows2Tray icons exist, check verified XEmbedSNIProxy containers for input regions stuck for at least one second. "
-            "Clear only those stale regions when no mouse button is held. No services are restarted and native tray registrations are preserved. "
-            "Requires the optional XCB recovery helper; unidentified containers are left untouched.")));
-        advancedLayout->addWidget(m_recoverInput);
-#if !WINDOWS2TRAY_HAS_TRAY_RECOVERY
-        // Permit disabling a previously saved option even when this build has no helper.
-        connect(m_recoverInput, &QCheckBox::toggled, m_recoverInput, &QWidget::setEnabled);
-        advancedLayout->addWidget(plainLabel(tr("Tray input recovery is unavailable in this build. No proxy windows will be changed.")));
-#endif
+        m_recoverInput->setToolTip(toolTipText(
+            tr("Try this if part of a tray icon is unclickable in a Plasma Wayland session. The optional helper checks "
+               "verified XEmbed tray areas for input that stays stuck for at least one second. It waits for mouse buttons "
+               "and layout activity to settle and keeps tray services and registrations in place. Off by default.")));
+        advancedLayout->addWidget(withInfo(m_recoverInput));
         advancedLayout->addWidget(plainLabel(tr("Windows2Tray, System Settings, configuration hosts, modal dialogs "
                                                 "and system surfaces are protected from hiding.")));
         advancedLayout->addStretch();
@@ -1735,9 +1897,12 @@ class Windows2TrayConfig : public KCModule {
             m_proxy->setOrder(order);
             // Persist this view preference immediately, independently of Apply/Cancel
             // or whether session shutdown runs the module destructor.
-            auto state = uiState(QStringLiteral("page"));
-            state.writeEntry("sort", order);
-            state.sync();
+            if (m_loadError.isEmpty()) {
+                auto state = uiState(QStringLiteral("page"));
+                state.writeEntry("sort", order);
+                if (state.sync())
+                    m_loadedSort = order;
+            }
             const int at = m_model->find(selected);
             if (at >= 0)
                 m_list->setCurrentIndex(m_proxy->mapFromSource(m_model->index(at)));
@@ -1745,9 +1910,15 @@ class Windows2TrayConfig : public KCModule {
                 changed();
         });
         widget()->installEventFilter(this);
-        const auto state = uiState(QStringLiteral("page"));
-        m_sort->setCurrentIndex(std::max(0, m_sort->findData(state.readEntry("sort", QStringLiteral("title")))));
+        auto sessionBus = QDBusConnection::sessionBus();
+        sessionBus.connect(QStringLiteral("org.kde.KWin"), QStringLiteral("/Windows2Tray"),
+                           QStringLiteral("io.github.phobosk.Windows2Tray"), QStringLiteral("featureAvailabilityChanged"),
+                           this, SLOT(refreshFeatureAvailability()));
+        auto kwin = new QDBusServiceWatcher(QStringLiteral("org.kde.KWin"), sessionBus,
+                                            QDBusServiceWatcher::WatchForOwnerChange, this);
+        connect(kwin, &QDBusServiceWatcher::serviceOwnerChanged, this, &Windows2TrayConfig::refreshFeatureAvailability);
         load();
+        const auto state = KConfigGroup(&m_config, m_sourceGroup).group(QStringLiteral("Ui")).group(QStringLiteral("page"));
         m_search->setText(state.readEntry("search", QString()));
         m_tabs->setCurrentIndex(std::clamp(state.readEntry("tab", 0), 0, 2));
         QTimer::singleShot(0, this,
@@ -1757,13 +1928,19 @@ class Windows2TrayConfig : public KCModule {
             m_list->setCurrentIndex(m_proxy->mapFromSource(m_model->index(at)));
         // Configuration launched outside KWin is an ordinary managed window.
         // Repeated tray requests reuse it, even while there are no tray items.
-        auto bus = QDBusConnection::sessionBus();
-        if (!Windows2Tray::internalKWinHost(bus.objectRegisteredAt(QStringLiteral("/Scripting"))) &&
-            bus.registerObject(QStringLiteral("/Windows2Tray/Configuration"), this,
-                               QDBusConnection::ExportScriptableSlots)) {
-            m_activationRegistered = bus.registerService(QString::fromLatin1(ConfigService));
-            if (!m_activationRegistered)
-                bus.unregisterObject(QStringLiteral("/Windows2Tray/Configuration"));
+        // Each open KCM has its own connection, including two in the same process.
+        // The broker promotes a waiting window when the primary activation host closes.
+        if (!Windows2Tray::internalKWinHost(sessionBus.objectRegisteredAt(QStringLiteral("/Scripting"))) &&
+            m_bus.registerObject(QStringLiteral("/Windows2Tray/Configuration"), this,
+                                                       QDBusConnection::ExportScriptableSlots)) {
+            const auto registration = requestBusName(m_bus, QString::fromLatin1(ConfigService), true);
+            m_registered = registration.isValid() && (registration.value() == PrimaryOwner || registration.value() == InQueue);
+            if (!m_registered) {
+                m_bus.asyncCall(busNameRequest(QStringLiteral("ReleaseName"), QString::fromLatin1(ConfigService)), 1000);
+                m_bus.unregisterObject(QStringLiteral("/Windows2Tray/Configuration"));
+                Windows2Tray::log(QtWarningMsg, "ConfigModule", "register-configuration-host", "unavailable", {}, 0,
+                                  registration.error().message());
+            }
         }
         if (args.contains(QStringLiteral("automatic-rule"))) {
             m_automaticHost = true;
@@ -1771,11 +1948,11 @@ class Windows2TrayConfig : public KCModule {
         }
     }
     ~Windows2TrayConfig() override {
-        if (m_activationRegistered) {
-            auto bus = QDBusConnection::sessionBus();
-            bus.unregisterService(QString::fromLatin1(ConfigService));
-            bus.unregisterObject(QStringLiteral("/Windows2Tray/Configuration"));
+        if (m_registered) {
+            m_bus.unregisterObject(QStringLiteral("/Windows2Tray/Configuration"));
+            m_bus.asyncCall(busNameRequest(QStringLiteral("ReleaseName"), QString::fromLatin1(ConfigService)), 1000);
         }
+        QDBusConnection::disconnectFromBus(m_bus.name());
         for (const auto &connection : m_stateConnections)
             disconnect(connection);
         // Failed legacy import must not create a new group that hides the source on retry.
@@ -1791,33 +1968,57 @@ class Windows2TrayConfig : public KCModule {
 
     void load() override {
         m_loading = true;
+        m_importedRecovery.reset();
         m_pendingSort.clear();
-        const QString previousSelection =
-            selectedId().isEmpty() ? uiState(QStringLiteral("page")).readEntry("selection", QString()) : selectedId();
         m_config.reparseConfiguration();
-        QString error;
-        const auto rules = readRules(m_config, error);
-        m_loadError = error;
-        m_model->reset(rules);
+        const auto loaded = readRules(m_config);
+        m_loadError = loaded.error;
+        m_sourceGroup = loaded.sourceGroup;
+        const KConfigGroup source(&m_config, m_sourceGroup);
+        // Defaults can explicitly replace a malformed current document. Incomplete
+        // migration or a busy writer must keep the original error until Reload.
+        m_canReset = loaded.error.isEmpty() || (loaded.busyLock.isEmpty() && !loaded.rules &&
+            QLatin1StringView(loaded.sourceGroup) == QLatin1StringView(ConfigGroup) &&
+            !source.isEntryImmutable("rules") && m_config.isConfigWritable(false));
+        const auto state = source.group(QStringLiteral("Ui")).group(QStringLiteral("page"));
+        const QString previousSelection =
+            selectedId().isEmpty() ? state.readEntry("selection", QString()) : selectedId();
+        {
+            const QSignalBlocker blocker(m_sort);
+            m_sort->setEnabled(!state.isEntryImmutable("sort"));
+            m_loadedSort = state.readEntry("sort", QStringLiteral("title"));
+            m_sort->setCurrentIndex(std::max(0, m_sort->findData(m_loadedSort)));
+            m_proxy->setOrder(m_sort->currentData().toString());
+        }
+        m_recoveryText.reset();
+        if (!loaded.rules) {
+            m_recoveryText = source.hasKey("rules") ? source.readEntry("rules", QString())
+                                                    : source.readEntry("hideByDefaultClass", QString());
+        }
+        m_loadedRules = loaded.rules;
+        m_model->reset(loaded.rules.value_or(QVariantList{}));
         const int selected = m_model->find(previousSelection);
         if (selected >= 0)
             m_list->setCurrentIndex(m_proxy->mapFromSource(m_model->index(selected)));
-        const auto values = readSettings(m_config);
+        const auto values = readSettings(m_config, loaded.sourceGroup);
         m_dot->setChecked(values.value(QStringLiteral("countUseDot")).toBool());
         m_limit->setValue(values.value(QStringLiteral("countDisplayLimit")).toInt());
         m_globalStartup->setCurrentIndex(m_globalStartup->findData(values.value(QStringLiteral("startupAction"))));
         m_hide->setChecked(values.value(QStringLiteral("hideOnMinimize")).toBool());
         m_debug->setChecked(values.value(QStringLiteral("debugEnabled")).toBool());
         m_timing->setChecked(values.value(QStringLiteral("startupDiagnostics")).toBool());
-        m_timing->setEnabled(m_debug->isChecked());
+        m_dot->setEnabled(!source.isEntryImmutable("countUseDot"));
+        m_limit->setEnabled(!source.isEntryImmutable("countDisplayLimit"));
+        m_hide->setEnabled(!source.isEntryImmutable("hideOnMinimize"));
+        m_globalStartup->setEnabled(!source.isEntryImmutable("startupAction"));
+        m_debug->setEnabled(!source.isEntryImmutable("debugEnabled"));
+        m_timing->setEnabled(m_debug->isChecked() && !source.isEntryImmutable("startupDiagnostics"));
         m_recoverInput->setChecked(values.value(QStringLiteral("recoverTrayInput")).toBool());
-#if !WINDOWS2TRAY_HAS_TRAY_RECOVERY
-        m_recoverInput->setEnabled(m_recoverInput->isChecked());
-#endif
-        m_loaded = values;
+        refreshFeatureAvailability();
+        m_loaded = readSettings(m_config);
         m_loaded.insert(QStringLiteral("rules"), KConfigGroup(&m_config, ConfigGroup).readEntry("rules", QString()));
-        setMessage(m_error, error);
-        m_reload->setVisible(!error.isEmpty());
+        setMessage(m_error, m_loadError);
+        m_reload->setVisible(!m_loadError.isEmpty());
         m_deleted.clear();
         m_undo->hide();
         m_loading = false;
@@ -1840,7 +2041,11 @@ class Windows2TrayConfig : public KCModule {
         auto current = readSettings(m_config);
         KConfigGroup group(&m_config, ConfigGroup);
         current.insert(QStringLiteral("rules"), group.readEntry("rules", QString()));
-        if (current != m_loaded) {
+        auto viewState = group.group(QStringLiteral("Ui")).group(QStringLiteral("page"));
+        const auto currentSort = viewState.readEntry("sort", QStringLiteral("title"));
+        const bool writeSort = !m_pendingSort.isEmpty() && m_pendingSort != currentSort;
+        if (current != m_loaded || (writeSort && currentSort != m_loadedSort) ||
+            (m_importedRecovery.has_value() && group.hasKey("recoverTrayInput"))) {
             saveError(tr("Settings changed in another window. Reload before saving; your pending changes have "
                          "not been written."));
             m_reload->show();
@@ -1850,15 +2055,25 @@ class Windows2TrayConfig : public KCModule {
             saveError(tr("The configuration is read-only."));
             return;
         }
-        for (const auto *key :
-             {"rules", "countUseDot", "countDisplayLimit", "hideOnMinimize", "startupAction", "debugEnabled", "startupDiagnostics", "recoverTrayInput"}) {
-            if (group.isEntryImmutable(key)) {
+        auto changes = readSettingsFromWidgets();
+        for (auto it = changes.begin(); it != changes.end();) {
+            const bool restoringMissingKey = m_importedRecovery.has_value() && it.key() == QLatin1String("recoverTrayInput");
+            if ((!restoringMissingKey && it.value() == current.value(it.key())) ||
+                (it.key() == QLatin1String("startupDiagnostics") && group.isEntryImmutable(it.key()))) {
+                it = changes.erase(it);
+            } else if (group.isEntryImmutable(it.key())) {
                 saveError(tr("A setting is locked by the system administrator."));
                 return;
+            } else {
+                ++it;
             }
         }
-        auto viewState = group.group(QStringLiteral("Ui")).group(QStringLiteral("page"));
-        if (!m_pendingSort.isEmpty() && viewState.isEntryImmutable("sort")) {
+        const bool editedRules = !m_loadedRules || *m_loadedRules != m_model->rules;
+        if (editedRules && group.isEntryImmutable("rules")) {
+            saveError(tr("A setting is locked by the system administrator."));
+            return;
+        }
+        if (writeSort && viewState.isEntryImmutable("sort")) {
             saveError(tr("The sorting preference is locked by the system administrator."));
             return;
         }
@@ -1874,61 +2089,121 @@ class Windows2TrayConfig : public KCModule {
                                   : previousSchema == QJsonValue(7) ? QStringLiteral("rulesSchema7Backup")
                                   : previousSchema == QJsonValue(8) ? QStringLiteral("rulesSchema8Backup")
                                                                     : QString();
-        if (!backupKey.isEmpty() && !group.hasKey(backupKey)) {
+        // Leave immutable, unedited rules in their original representation.
+        const bool upgrade = !backupKey.isEmpty() && !group.isEntryImmutable("rules") &&
+                             (group.hasKey(backupKey) || !group.isEntryImmutable(backupKey));
+        if ((editedRules || upgrade) && !backupKey.isEmpty() && !group.hasKey(backupKey)) {
             if (group.isEntryImmutable(backupKey)) {
                 saveError(tr("The rule migration backup is locked by the system administrator."));
                 return;
             }
             group.writeEntry(backupKey, previousRules);
         }
-        group.writeEntry("rules", encodeRules(m_model->rules));
-        group.writeEntry("countUseDot", m_dot->isChecked());
-        group.writeEntry("countDisplayLimit", m_limit->value());
-        group.writeEntry("startupAction", m_globalStartup->currentData().toString());
-        group.writeEntry("hideOnMinimize", m_hide->isChecked());
-        group.writeEntry("debugEnabled", m_debug->isChecked());
-        group.writeEntry("startupDiagnostics", m_debug->isChecked() && m_timing->isChecked());
-        group.writeEntry("recoverTrayInput", m_recoverInput->isChecked());
-        if (!m_pendingSort.isEmpty())
+        if (editedRules || upgrade)
+            group.writeEntry("rules", encodeRules(m_model->rules));
+        for (auto it = changes.cbegin(); it != changes.cend(); ++it)
+            group.writeEntry(it.key(), it.value());
+        if (writeSort)
             viewState.writeEntry("sort", m_pendingSort);
         if (!m_config.sync()) {
             m_config.markAsClean();
             saveError(tr("Saving failed. Your pending changes are still available; check that kwinrc is writable."));
             return;
         }
-        const auto importedSort = m_pendingSort;
-        if (!importedSort.isEmpty())
+        if (!m_pendingSort.isEmpty())
             KSharedConfig::openConfig(QStringLiteral("kwinrc"))->reparseConfiguration();
         load();
-        if (!importedSort.isEmpty()) {
-            // Already persisted with the rules and options in the same sync.
-            const QSignalBlocker blocker(m_sort);
-            m_sort->setCurrentIndex(m_sort->findData(importedSort));
-            const auto selected = selectedId();
-            m_proxy->setOrder(importedSort);
-            const int at = m_model->find(selected);
-            if (at >= 0)
-                m_list->setCurrentIndex(m_proxy->mapFromSource(m_model->index(at)));
-        }
     }
     void defaults() override {
+        if (!m_canReset)
+            return;
         m_pendingSort.clear();
         m_deleted.clear();
         m_undo->hide();
         m_reload->hide();
         m_loadError.clear();
+        m_recoveryText.reset();
         setMessage(m_error, QString());
         m_loading = true;
-        m_model->reset({});
-        m_dot->setChecked(false);
-        m_limit->setValue(99);
-        m_globalStartup->setCurrentIndex(m_globalStartup->findData(QStringLiteral("hide")));
-        m_hide->setChecked(false);
-        m_debug->setChecked(false);
-        m_timing->setChecked(false);
-        m_recoverInput->setChecked(false);
+        if (!KConfigGroup(&m_config, ConfigGroup).isEntryImmutable("rules")) {
+            QVariantList retained;
+            if (!featureReason(QStringLiteral("terminateOnLogout")).isEmpty()) {
+                for (const auto &rule : m_model->rules)
+                    if (requestsLogout(rule))
+                        retained.append(rule);
+            }
+            m_model->reset(retained);
+        }
+        if (m_dot->isEnabled()) m_dot->setChecked(false);
+        if (m_limit->isEnabled()) m_limit->setValue(99);
+        if (m_globalStartup->isEnabled()) m_globalStartup->setCurrentIndex(m_globalStartup->findData(QStringLiteral("hide")));
+        if (m_hide->isEnabled()) m_hide->setChecked(false);
+        if (m_debug->isEnabled()) m_debug->setChecked(false);
+        if (m_timing->isEnabled()) m_timing->setChecked(false);
+        if (m_recoverInput->isEnabled()) {
+            m_recoverInput->setChecked(false);
+            m_importedRecovery.reset();
+        }
         m_loading = false;
         changed();
+    }
+
+  private slots:
+    void refreshFeatureAvailability() {
+        const auto request = ++m_featureRequest;
+        updateFeatureControls();
+        const auto call = QDBusMessage::createMethodCall(QStringLiteral("org.kde.KWin"), QStringLiteral("/Windows2Tray"),
+            QStringLiteral("io.github.phobosk.Windows2Tray"), QStringLiteral("featureAvailability"));
+        auto watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call, 2000), this);
+        whenFinished(watcher, this, [this, request](QDBusPendingCallWatcher *watcher) {
+            const QDBusPendingReply<QVariantMap> reply = *watcher;
+            watcher->deleteLater();
+            if (request != m_featureRequest)
+                return;
+            const bool hadLogout = featureReason(QStringLiteral("terminateOnLogout")).isEmpty();
+            const bool hadRecovery = m_recoverInput->isEnabled();
+            m_features = reply.isError() ? QVariantMap{} : reply.value();
+            const bool lostLogout = hadLogout && !featureReason(QStringLiteral("terminateOnLogout")).isEmpty();
+            if (lostLogout && m_loadedRules) {
+                const auto stored = logoutSettings(*m_loadedRules);
+                auto pending = m_model->rules;
+                if (preserveLogoutSettings(pending, stored))
+                    m_model->reset(pending);
+            }
+            updateFeatureControls();
+            if (hadRecovery && !m_recoverInput->isEnabled())
+                m_recoverInput->setChecked(m_importedRecovery.value_or(m_loaded.value(QStringLiteral("recoverTrayInput")).toBool()));
+            if (lostLogout || (hadRecovery && !m_recoverInput->isEnabled()))
+                changed();
+            else
+                updateCounts();
+        });
+    }
+
+  private:
+    QString featureReason(const QString &key) const {
+        if (key == QLatin1String("recoverTrayInput") && !WINDOWS2TRAY_HAS_TRAY_RECOVERY)
+            return tr("This build does not include tray input recovery.");
+        if (key == QLatin1String("terminateOnLogout") && !WINDOWS2TRAY_HAS_SESSION_PROCESS)
+            return tr("This build does not include the native Wayland adapter.");
+        const auto status = m_features.value(key);
+        return status.metaType().id() == QMetaType::QString ? status.toString()
+            : tr("Windows2Tray could not check this feature. Enable the script in KWin Scripts, or log out and back "
+                 "in after an upgrade.");
+    }
+
+    void updateFeatureControls() {
+        QString reason = featureReason(QStringLiteral("recoverTrayInput"));
+        if (KConfigGroup(&m_config, ConfigGroup).isEntryImmutable("recoverTrayInput"))
+            reason = tr("A setting is locked by the system administrator.");
+        setFeatureAvailability(m_recoverInput, reason);
+        const auto editors = widget()->findChildren<RuleDialog *>();
+        if (!editors.isEmpty()) {
+            const auto logout = featureReason(QStringLiteral("terminateOnLogout"));
+            const auto stored = logout.isEmpty() ? QHash<QUuid, bool>{} : logoutSettings(m_model->rules);
+            for (auto editor : editors)
+                editor->setLogoutAvailability(logout, stored);
+        }
     }
 
   public slots:
@@ -1970,7 +2245,7 @@ class Windows2TrayConfig : public KCModule {
         m_restoreAutomaticHost = !m_automaticHost && widget()->window()->isVisible();
         m_automaticLocker = std::make_unique<QEventLoopLocker>();
         widget()->window()->hide();
-        new WindowPicker(this, [this](const QDBusPendingReply<QVariantMap> &reply) {
+        new WindowPicker(this, widget(), m_launcherPage, m_bus, [this](const QDBusPendingReply<QVariantMap> &reply) {
             if (reply.isError()) {
                 if (reply.error().name() == QLatin1String("org.kde.KWin.Error.UserCancel"))
                     finishAutomaticRule();
@@ -2019,12 +2294,14 @@ class Windows2TrayConfig : public KCModule {
         auto message = QDBusMessage::createMethodCall(QStringLiteral("org.kde.KWin"), QStringLiteral("/Windows2Tray"),
                                                       QStringLiteral("io.github.phobosk.Windows2Tray"),
                                                       QStringLiteral("windows"));
-        auto watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(message, 3000), this);
+        auto watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(message, 3000), this);
         whenFinished(watcher, this, [this, id, next](QDBusPendingCallWatcher *watcher) {
             const QDBusPendingReply<QVariantList> reply = *watcher;
             watcher->deleteLater();
             if (reply.isError()) {
-                automaticRuleError(tr("Enable Windows2Tray before adding an automatic rule."));
+                automaticRuleError(reply.error().type() == QDBusError::AccessDenied
+                    ? tr("Close and reopen Windows2Tray settings before adding an automatic rule.")
+                    : tr("Enable Windows2Tray before adding an automatic rule."));
                 return;
             }
             QVariantList windows;
@@ -2155,7 +2432,7 @@ class Windows2TrayConfig : public KCModule {
                 QStringLiteral("org.kde.KWin"), QStringLiteral("/Windows2Tray"),
                 QStringLiteral("io.github.phobosk.Windows2Tray"), QStringLiteral("applyAutomaticRule"));
             message.setArguments({window.value(QStringLiteral("uuid")), rule.value(QStringLiteral("id"))});
-            auto watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(message, 3000), this);
+            auto watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(message, 3000), this);
             whenFinished(watcher, this, [this, rule](QDBusPendingCallWatcher *watcher) {
                 const QDBusPendingReply<bool> reply = *watcher;
                 watcher->deleteLater();
@@ -2201,7 +2478,8 @@ class Windows2TrayConfig : public KCModule {
     void importConfiguration() {
         if (!m_loadError.isEmpty()) {
             setMessage(m_error,
-                       tr("Resolve the stored rule error before importing. View as text can save a recovery copy."));
+                       tr("Resolve the stored rule error before importing. Open View as text… and choose "
+                          "Save a copy… to keep the original rules for recovery."));
             return;
         }
         const auto path = QFileDialog::getOpenFileName(widget(), tr("Import Windows2Tray configuration"), QString(),
@@ -2227,7 +2505,8 @@ class Windows2TrayConfig : public KCModule {
         rules->setObjectName(QStringLiteral("importRules"));
         rules->setToolTip(toolTipText(tr("Import rules using Add or Replace below. Leave unchecked to keep the current "
                                          "rule list and its pending edits.")));
-        rules->setChecked(true);
+        rules->setEnabled(!KConfigGroup(&m_config, m_sourceGroup).isEntryImmutable("rules"));
+        rules->setChecked(rules->isEnabled());
         layout->addWidget(rules);
         auto mode = new QComboBox;
         mode->setObjectName(QStringLiteral("importRuleMode"));
@@ -2279,9 +2558,12 @@ class Windows2TrayConfig : public KCModule {
         update();
         connect(import, &QPushButton::clicked, dialog, [this, dialog, rules, options, mode, errorLabel, backup]() {
             auto importedRules = backup.rules;
+            if (rules->isChecked() && mode->currentIndex() == 1 &&
+                !featureReason(QStringLiteral("terminateOnLogout")).isEmpty())
+                preserveLogoutSettings(importedRules, logoutSettings(m_model->rules));
             if (rules->isChecked() && mode->currentIndex() == 0) {
                 QString error;
-                if (!mergeConfigurationRules(m_model->rules, backup.rules, importedRules, error)) {
+                if (!mergeConfigurationRules(m_model->rules, importedRules, importedRules, error)) {
                     setMessage(errorLabel, error);
                     return;
                 }
@@ -2293,16 +2575,24 @@ class Windows2TrayConfig : public KCModule {
                 m_undo->hide();
             }
             if (options->isChecked()) {
-                m_dot->setChecked(backup.settings.value(QStringLiteral("countUseDot")).toBool());
-                m_limit->setValue(backup.settings.value(QStringLiteral("countDisplayLimit")).toInt());
-                m_globalStartup->setCurrentIndex(
+                if (m_dot->isEnabled()) m_dot->setChecked(backup.settings.value(QStringLiteral("countUseDot")).toBool());
+                if (m_limit->isEnabled()) m_limit->setValue(backup.settings.value(QStringLiteral("countDisplayLimit")).toInt());
+                if (m_globalStartup->isEnabled()) m_globalStartup->setCurrentIndex(
                     m_globalStartup->findData(backup.settings.value(QStringLiteral("startupAction"))));
-                m_hide->setChecked(backup.settings.value(QStringLiteral("hideOnMinimize")).toBool());
-                m_debug->setChecked(backup.settings.value(QStringLiteral("debugEnabled")).toBool());
-                m_timing->setChecked(backup.settings.value(QStringLiteral("startupDiagnostics")).toBool());
-                m_recoverInput->setChecked(backup.settings.value(QStringLiteral("recoverTrayInput")).toBool());
+                if (m_hide->isEnabled()) m_hide->setChecked(backup.settings.value(QStringLiteral("hideOnMinimize")).toBool());
+                if (m_debug->isEnabled()) m_debug->setChecked(backup.settings.value(QStringLiteral("debugEnabled")).toBool());
+                if (m_timing->isEnabled()) m_timing->setChecked(backup.settings.value(QStringLiteral("startupDiagnostics")).toBool());
+                const KConfigGroup group(&m_config, m_sourceGroup);
+                const bool missingRecovery = !group.hasKey("recoverTrayInput") && !group.isEntryImmutable("recoverTrayInput");
+                if (m_recoverInput->isEnabled() || missingRecovery) {
+                    const bool value = backup.settings.value(QStringLiteral("recoverTrayInput")).toBool();
+                    m_recoverInput->setChecked(value);
+                    if (missingRecovery)
+                        m_importedRecovery = value; // An explicitly restored false also belongs in the new configuration.
+                }
                 // Keep imported sorting pending until Apply, just like other options.
-                m_pendingSort = backup.sortOrder;
+                if (m_sort->isEnabled())
+                    m_pendingSort = backup.sortOrder != m_sort->currentData().toString() ? backup.sortOrder : QString();
             }
             m_loading = false;
             changed();
@@ -2334,11 +2624,14 @@ class Windows2TrayConfig : public KCModule {
     void changed() {
         if (m_loading)
             return;
-        auto values = readSettingsFromWidgets();
-        values.insert(QStringLiteral("rules"), encodeRules(m_model->rules));
-        setNeedsSave(values != m_loaded ||
+        auto loadedOptions = m_loaded;
+        loadedOptions.remove(QStringLiteral("rules"));
+        setNeedsSave(m_importedRecovery.has_value() || readSettingsFromWidgets() != loadedOptions || !m_loadedRules || *m_loadedRules != m_model->rules ||
                      (!m_pendingSort.isEmpty() && m_pendingSort != m_sort->currentData().toString()));
         updateCounts();
+    }
+    static bool requestsLogout(const QVariant &rule) {
+        return rule.toMap().value(QStringLiteral("behavior")).toMap().value(QStringLiteral("terminateOnLogout")).toBool();
     }
     void updateCounts() {
         int enabled = 0;
@@ -2351,8 +2644,15 @@ class Windows2TrayConfig : public KCModule {
                              ? tr("No rules yet. Choose Add rule to select an app window.")
                              : tr("No matching rules. Try another search or clear the search field."));
         m_empty->setVisible(m_proxy->rowCount() == 0);
-        setRepresentsDefaults(m_model->rowCount() == 0 && !m_dot->isChecked() && m_limit->value() == 99 &&
-                              !m_hide->isChecked() && !m_debug->isChecked());
+        const bool logoutAvailable = featureReason(QStringLiteral("terminateOnLogout")).isEmpty();
+        const bool hasResettableRules = !KConfigGroup(&m_config, ConfigGroup).isEntryImmutable("rules") &&
+            (!m_loadedRules || std::any_of(m_model->rules.cbegin(), m_model->rules.cend(),
+                        [logoutAvailable](const auto &rule) { return logoutAvailable || !requestsLogout(rule); }));
+        setRepresentsDefaults(!m_canReset || (!hasResettableRules && (!m_dot->isEnabled() || !m_dot->isChecked()) &&
+            (!m_limit->isEnabled() || m_limit->value() == 99) && (!m_hide->isEnabled() || !m_hide->isChecked()) &&
+            (!m_debug->isEnabled() || !m_debug->isChecked()) && (!m_timing->isEnabled() || !m_timing->isChecked()) &&
+            (!m_globalStartup->isEnabled() || m_globalStartup->currentData() == QLatin1String("hide")) &&
+            (!m_recoverInput->isEnabled() || !m_recoverInput->isChecked())));
     }
     void showText() {
         auto dialog = new QDialog(widget());
@@ -2362,26 +2662,30 @@ class Windows2TrayConfig : public KCModule {
         dialog->setWindowTitle(tr("Rules as Text — KWin Windows2Tray"));
         rememberDialog(dialog, QStringLiteral("rules-text"), QSize(900, 700));
         auto layout = new QVBoxLayout(dialog);
-        layout->addWidget(plainLabel(
-            m_loadError.isEmpty() ? tr("Read-only JSON. Includes all enabled and disabled rules and any pending edits.")
-                                  : tr("Stored rule text could not be parsed. It is shown unchanged for recovery.")));
+        const QString contents = m_recoveryText ? *m_recoveryText : encodeRules(m_model->rules, true);
+        constexpr qsizetype RecoveryPreviewLimit = 64 * 1024;
+        const bool abbreviated = m_recoveryText && contents.size() > RecoveryPreviewLimit;
+        QString description = m_recoveryText ? tr("Stored rule text is available for recovery.")
+                                             : tr("Read-only JSON. Includes all enabled and disabled rules and any pending edits.");
+        if (abbreviated)
+            description += QLatin1Char(' ') + tr("Only the beginning is displayed. Copy all and Save a copy keep the full text.");
+        layout->addWidget(plainLabel(description));
         auto text = new QPlainTextEdit;
         text->setObjectName(QStringLiteral("rulesJson"));
         text->setToolTip(toolTipText(tr("Read-only JSON for every rule, including disabled rules and pending edits. If stored rules are invalid, their original text is shown for recovery.")));
         text->setReadOnly(true);
         text->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
         text->setLineWrapMode(QPlainTextEdit::NoWrap);
-        text->setPlainText(m_loadError.isEmpty() ? encodeRules(m_model->rules, true)
-                                                 : m_loaded.value(QStringLiteral("rules")).toString());
+        text->setPlainText(abbreviated ? contents.left(RecoveryPreviewLimit) : contents);
         layout->addWidget(text, 1);
         auto error = plainLabel(QString());
         layout->addWidget(error);
         auto buttons = new QDialogButtonBox(QDialogButtonBox::Close);
         buttons->button(QDialogButtonBox::Close)->setToolTip(toolTipText(tr("Return to the configuration editor.")));
         auto copy = buttons->addButton(tr("Copy all"), QDialogButtonBox::ActionRole);
-        copy->setToolTip(toolTipText(tr("Copy all the rule JSON shown here to the clipboard.")));
+        copy->setToolTip(toolTipText(tr("Copy the complete rule text to the clipboard.")));
         auto save = buttons->addButton(tr("Save a copy…"), QDialogButtonBox::ActionRole);
-        save->setToolTip(toolTipText(tr("Save only the rule text shown here. For an importable backup of rules and "
+        save->setToolTip(toolTipText(tr("Save the complete rule text. For an importable backup of rules and "
                                         "options, choose Export configuration.")));
         auto exportConfig = buttons->addButton(tr("Export configuration…"), QDialogButtonBox::ActionRole);
         exportConfig->setObjectName(QStringLiteral("exportTextConfiguration"));
@@ -2391,15 +2695,15 @@ class Windows2TrayConfig : public KCModule {
         layout->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
         connect(copy, &QPushButton::clicked, dialog,
-                [text]() { QApplication::clipboard()->setText(text->toPlainText()); });
-        connect(save, &QPushButton::clicked, dialog, [dialog, text, error]() {
+                [contents]() { QApplication::clipboard()->setText(contents); });
+        connect(save, &QPushButton::clicked, dialog, [dialog, contents, error]() {
             const QString path =
                 QFileDialog::getSaveFileName(dialog, tr("Save rules as JSON"),
                                              QStringLiteral("windows2tray-rules.json"), tr("JSON files (*.json)"));
             if (path.isEmpty())
                 return;
             QSaveFile file(path);
-            const auto bytes = text->toPlainText().toUtf8();
+            const auto bytes = contents.toUtf8();
             if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
                 error->setText(tr("Could not save the copy: %1").arg(file.errorString()));
             else
@@ -2410,6 +2714,8 @@ class Windows2TrayConfig : public KCModule {
 
   protected:
     bool eventFilter(QObject *watched, QEvent *event) override {
+        if (watched == widget() && event->type() == QEvent::WindowActivate)
+            refreshFeatureAvailability();
         if (watched == widget() && event->type() == QEvent::Hide)
             m_uiHidden = true;
         if (watched == widget() && event->type() == QEvent::Show) {
@@ -2427,7 +2733,7 @@ class Windows2TrayConfig : public KCModule {
 
   private:
     void exportConfiguration(QWidget *parent, QLabel *message) {
-        if (!m_loadError.isEmpty()) {
+        if (m_recoveryText) {
             setMessage(message, tr("The stored rules are invalid. Use Save a copy in View as text for recovery."));
             return;
         }
@@ -2502,7 +2808,8 @@ class Windows2TrayConfig : public KCModule {
     }
 
     void openEditor(const QVariantMap &rule, const QVariantMap &suggestions = {}) {
-        auto dialog = new RuleDialog(rule, widget());
+        auto dialog = new RuleDialog(rule, widget(), m_launcherPage, m_bus);
+        refreshFeatureAvailability();
         if (!suggestions.isEmpty())
             dialog->suggestProperties(suggestions);
         dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -2522,6 +2829,9 @@ class Windows2TrayConfig : public KCModule {
                 {QStringLiteral("recoverTrayInput"), m_recoverInput->isChecked()}};
     }
     KConfig m_config;
+    QPointer<QWidget> m_launcherPage;
+    QDBusConnection m_bus;
+    bool m_registered = false;
     RuleModel *m_model;
     RuleProxy *m_proxy;
     QComboBox *m_sort;
@@ -2540,14 +2850,21 @@ class Windows2TrayConfig : public KCModule {
     QCheckBox *m_debug;
     QCheckBox *m_timing;
     QCheckBox *m_recoverInput;
+    QVariantMap m_features;
+    quint64 m_featureRequest = 0;
+    std::optional<QVariantList> m_loadedRules;
+    std::optional<bool> m_importedRecovery;
     QVariantMap m_loaded;
     QString m_loadError;
+    const char *m_sourceGroup = ConfigGroup;
+    std::optional<QString> m_recoveryText;
+    QString m_loadedSort;
     QString m_pendingSort;
     QList<QPair<int, QVariantMap>> m_deleted;
+    bool m_canReset = false;
     bool m_loading = false;
     bool m_uiHidden = false;
     QList<QMetaObject::Connection> m_stateConnections;
-    bool m_activationRegistered = false;
     bool m_automaticBusy = false;
     bool m_automaticHost = false;
     bool m_restoreAutomaticHost = false;

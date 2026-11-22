@@ -1,7 +1,11 @@
 kwin6-script-windows2tray (4.0.0-1) unstable; urgency=medium
 
-  * Rename to KWin Windows2Tray with automatic legacy configuration import.
-  * Introduce the new identities, launcher and fork-only release packaging.
+  * Rename to KWin Windows2Tray with new script and package IDs, a launcher
+    and automatic migration when no Windows2Tray configuration exists.
+  * Improve window and tray lifecycle handling, rule recovery and safe
+    session shutdown. Preserve saved settings for unavailable features.
+  * Add recoverable manual installs and verify release source and payloads.
+  * Rewrite the README, KHelpCenter handbook and contributor guide.
 
  -- PhobosK <phobosk@fastmail.fm>  Tue, 17 Nov 2026 12:00:00 +0200
 

@@ -5,9 +5,9 @@ import argparse
 import gzip
 import hashlib
 import json
-from pathlib import Path, PurePosixPath
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -15,6 +15,9 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
+from contextlib import contextmanager
+from pathlib import Path, PurePosixPath
 
 if sys.version_info < (3, 12):
     sys.exit("Windows2Tray source preparation requires Python 3.12 or newer.")
@@ -23,6 +26,8 @@ ROOT = Path(__file__).resolve().parent.parent
 OWNER = "PhobosK"
 REPOSITORY = "kwin-windows2tray"
 SCRIPT_ID = "windows2tray"
+SCRIPT_ENTRY = "package/contents/ui/main.qml"
+LOCAL_ONLY_FILES = {"AGENTS.md", "AUDIT_PLAN.md", "AUDIT_PROGRESS.md", "AUDIT_REPORT.md"}
 APPLICATION_ID = "io.github.phobosk.Windows2Tray"
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -30,6 +35,7 @@ CORE = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
 VERSION = re.compile(CORE + r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?")
 STABLE = re.compile(r"v?" + CORE)
 MAX_DOWNLOAD = 64 * 1024 * 1024
+MAX_TAR_SIZE = 320 * 1024 * 1024  # Includes tar headers, padding and extended metadata.
 
 
 class SourceError(Exception):
@@ -148,8 +154,7 @@ def resolve(args, work):
         version(args.app_version)
     if args.tag:
         valid_tag(args.tag)
-    if args.version:
-        version(args.version)
+    selected_version = version(args.version.removeprefix("v")) if args.version else None
     if args.lock:
         require(Path(args.lock).stat().st_size <= 65536, "Source lock exceeds 64 KiB.")
         data = json.loads(Path(args.lock).read_text())
@@ -169,8 +174,7 @@ def resolve(args, work):
         data.update(mode="revision", revision=revision, version=version(args.app_version))
     else:
         available = tags()
-        tag = choose_tag(available, valid_tag(args.tag) if args.tag else None,
-                         version(args.version) if args.version else None)
+        tag = choose_tag(available, args.tag, selected_version)
         # Resolve once, then download only the commit archive, never the mutable tag URL.
         return resolve_remote(args, data, tag, available[tag])
     data["rpm_version"] = rpm_version(data["version"])
@@ -201,11 +205,27 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+@contextmanager
+def open_source_tar(archive, work):
+    require(archive.stat().st_size <= MAX_DOWNLOAD, "Source archive is too large.")
+    # Tar parsers consume extended headers before they yield a member for validation.
+    with tempfile.TemporaryFile(dir=work) as expanded:
+        try:
+            with gzip.open(archive, "rb") as compressed:
+                while block := compressed.read(1024 * 1024):
+                    require(expanded.tell() + len(block) <= MAX_TAR_SIZE, "Expanded source archive is too large.")
+                    expanded.write(block)
+        except (EOFError, gzip.BadGzipFile, zlib.error) as error:
+            raise SourceError(f"Invalid gzip source archive: {error}") from error
+        expanded.seek(0)
+        with tarfile.open(fileobj=expanded, mode="r:") as stream:
+            yield stream
+
+
 def extract(archive, target):
     """Extract only a bounded, single-root tree, with no writes through links."""
-    require(archive.stat().st_size <= MAX_DOWNLOAD, "Source archive is too large.")
     target.mkdir()
-    with tarfile.open(archive, "r:gz") as stream:
+    with open_source_tar(archive, target.parent) as stream:
         members, total = [], 0
         for member in stream:
             total += member.size
@@ -218,6 +238,8 @@ def extract(archive, target):
             path = PurePosixPath(member.name)
             require(not path.is_absolute() and path.parts and ".." not in path.parts and
                     "\\" not in member.name and not any(ord(c) < 32 for c in member.name), "Unsafe archive path.")
+            require(len(path.parts) < 2 or path.parts[1] not in LOCAL_ONLY_FILES,
+                    "Source archive contains local-only instructions or audit records.")
             require(path not in paths, "Duplicate archive path.")
             paths.add(path)
             roots.add(path.parts[0])
@@ -237,20 +259,63 @@ def extract(archive, target):
     return root
 
 
+def local_input(root, name):
+    relative = PurePosixPath(name)
+    require(relative.parts and not relative.is_absolute() and relative.as_posix() == name
+            and ".." not in relative.parts, f"Invalid local input path: {name!r}")
+    path = root / name
+    require(path.is_file() and path.resolve() == path, f"Missing or unsafe local input: {path}")
+    return path
+
+
+def copy_recipe_files(root, target, names, *, rendered):
+    directories = set()
+    for name in names:
+        path = local_input(root, name)
+        output = target / name
+        output.parent.mkdir(parents=True, exist_ok=True)
+        if name in rendered:
+            output.write_bytes(rendered[name])
+            shutil.copystat(path, output)
+        else:
+            shutil.copy2(path, output)
+        directories.update(Path(name).parents)
+
+    # dpkg and Portage create files in their prepared recipe directories.
+    for directory in directories:
+        dest = target / directory
+        shutil.copystat(root / directory, dest)
+        mode = stat.S_IMODE(dest.stat().st_mode)
+        if mode & stat.S_IRWXU != stat.S_IRWXU:
+            dest.chmod(mode | stat.S_IRWXU)
+
+
+def source_manifest(root):
+    names = local_input(root.resolve(), "source-files.txt").read_text().splitlines()
+    require(LOCAL_ONLY_FILES.isdisjoint(names), "source-files.txt lists local-only instructions or audit records.")
+    for name in ("source-files.txt", SCRIPT_ENTRY):
+        require(name in names, f"Missing {name} in source-files.txt.")
+    return names
+
+
+def script_resources(root):
+    manifest = root / "source-files.txt"
+    if not manifest.exists() and not manifest.is_symlink():
+        # Earlier Windows2Tray sources installed the script without a manifest.
+        return [SCRIPT_ENTRY]
+    return [name for name in source_manifest(root) if name.startswith("package/contents/")]
+
+
 def snapshot(target):
     target.mkdir()
-    # Copy only build inputs, including unpublished edits; never copy .git, credentials or developer artifacts.
-    for name in ("CMakeLists.txt", "plugin", "package", "data", "cmake", "handbook", "translations",
-                 "LICENSE", "README.md", "CONTRIBUTING.md"):
-        source = ROOT / name
-        if not source.exists():
-            continue
-        for path in ([source] if not source.is_dir() else [source, *source.rglob("*")]):
-            require(not path.is_symlink(), f"Local build input is a symlink: {path.relative_to(ROOT)}")
-        if source.is_dir():
-            shutil.copytree(source, target / name)
-        else:
-            shutil.copyfile(source, target / name)
+    # Read working-tree bytes, including unpublished edits, only from declared inputs.
+    names = source_manifest(ROOT)
+    names.extend("data/" + path for path in application_icon_paths())
+    for name in names:
+        path = local_input(ROOT, name)
+        output = target / name
+        output.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(path, output)
     return target
 
 
@@ -262,16 +327,22 @@ def application_icon_paths():
                  for scale in ("", "@2") for name in names)
 
 
-def inspect_source(root):
+def inspect_source(root, expected_version=None):
     required = ["CMakeLists.txt", "plugin/CMakeLists.txt", "package/metadata.json", "data/CMakeLists.txt",
                 "data/io.github.phobosk.Windows2Tray.desktop", "LICENSE"]
     required.extend("data/" + path for path in application_icon_paths())
+    required.extend(script_resources(root))
     for name in required:
         require((root / name).is_file() and (root / name).resolve().is_relative_to(root.resolve()),
                 f"Missing/unsafe source file: {name}")
     cmake = (root / "CMakeLists.txt").read_text()
+    if "source-files.txt" in cmake:
+        require((root / "source-files.txt").is_file(), "Missing source-files.txt required by this source's CMake build.")
     plugin = (root / "plugin/CMakeLists.txt").read_text()
-    require(json.loads((root / "package/metadata.json").read_text())["KPlugin"]["Id"] == SCRIPT_ID, "This source predates KWin Windows2Tray or has an unexpected identity; use --local for unpublished changes.")
+    metadata = json.loads((root / "package/metadata.json").read_text())["KPlugin"]
+    require(metadata["Id"] == SCRIPT_ID, "This source predates KWin Windows2Tray or has an unexpected identity; use --local for unpublished changes.")
+    if expected_version is not None:
+        require(metadata.get("Version") == expected_version, "Source metadata version differs from the expected version.")
     require("BUILD_PLUGIN" in cmake and "INSTALL_SCRIPT" in cmake, "Unsupported source build options.")
     return {"version_option": "WINDOWS2TRAY_VERSION" in cmake,
             "kpackage": "kpackage_install_package" in cmake,
@@ -332,9 +403,7 @@ def prepare(args, work):
         root = extract(archive, work / "extracted")
         internal = json.loads((root / "windows2tray-source.json").read_text())
         require(internal == {key: value for key, value in data.items() if key not in {"archive", "archive_sha256"}}, "Archive provenance does not match the lock.")
-        require(inspect_source(root) == data["capabilities"], "Archive capabilities differ from the lock.")
-        require(json.loads((root / "package/metadata.json").read_text())["KPlugin"]["Version"] == data["version"],
-                "Prepared metadata version differs from the lock.")
+        require(inspect_source(root, data["version"]) == data["capabilities"], "Archive capabilities differ from the lock.")
         return root, data, archive
     require(not args.lock or data["mode"] != "local", "A local lock requires its --archive; the checkout may have changed.")
     if data["mode"] == "local":
@@ -369,15 +438,21 @@ def prepare(args, work):
     return root, data, archive
 
 
+def nonempty_argument(value):
+    if not value:
+        raise argparse.ArgumentTypeError("expected a non-empty value")
+    return value
+
+
 def source_arguments(parser):
     selection = parser.add_mutually_exclusive_group()
-    selection.add_argument("--version", help="select a release version, with or without a leading-v tag")
-    selection.add_argument("--tag", help="select an exact tag")
-    selection.add_argument("--revision", help="select a full commit SHA; requires --app-version")
+    selection.add_argument("--version", type=nonempty_argument, help="select a release version, with or without a leading-v tag")
+    selection.add_argument("--tag", type=nonempty_argument, help="select an exact tag")
+    selection.add_argument("--revision", type=nonempty_argument, help="select a full commit SHA; requires --app-version")
     selection.add_argument("--local", action="store_true", help="snapshot this fork's unpublished build inputs")
-    selection.add_argument("--lock", help="replay a prepared source lock without tag discovery")
-    parser.add_argument("--archive", help="use the prepared archive named by --lock, entirely offline")
-    parser.add_argument("--app-version", help="explicit application/package version override")
+    selection.add_argument("--lock", type=nonempty_argument, help="replay a prepared source lock without tag discovery")
+    parser.add_argument("--archive", type=nonempty_argument, help="use the prepared archive named by --lock, entirely offline")
+    parser.add_argument("--app-version", type=nonempty_argument, help="explicit application/package version override")
 
 
 def write_new(path, contents):

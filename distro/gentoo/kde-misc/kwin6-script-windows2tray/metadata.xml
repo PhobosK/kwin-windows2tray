@@ -4,7 +4,7 @@
   <use>
     <flag name="native-plugin">Build the native tray plugin and configuration module</flag>
     <flag name="script">Install the KWin script</flag>
-    <flag name="script-archive">Also install a standalone .kwinscript archive</flag>
+    <flag name="script-archive">Also install a .kwinscript archive for use with the native tray plugin</flag>
     <flag name="session-termination">Build optional native Wayland close and logout support; requires KWin 6.8+ and Linux 6.13+ headers</flag>
   </use>
   <upstream>

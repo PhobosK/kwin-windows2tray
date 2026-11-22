@@ -5,6 +5,7 @@
 #include <KDesktopFile>
 #include <KShell>
 #include <KSycoca>
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QFutureWatcher>
@@ -13,6 +14,7 @@
 #include <QThreadPool>
 #include <QTimer>
 #include <QtConcurrentRun>
+#include <memory>
 
 namespace Windows2Tray {
 namespace {
@@ -20,6 +22,8 @@ bool installedId(const QString &id) {
     return !id.isEmpty() && id.size() <= 1024 && !id.contains(QLatin1Char('/')) && !id.contains(QLatin1Char('\\')) &&
            !id.contains(QLatin1Char(':')) && !id.contains(QChar::Null);
 }
+
+void releaseIndex();
 
 class ApplicationIndex : public QObject {
     Q_OBJECT
@@ -41,6 +45,10 @@ class ApplicationIndex : public QObject {
             } else
                 start();
         });
+    }
+    ~ApplicationIndex() override {
+        qRemovePostRoutine(releaseIndex);
+        pool.waitForDone();
     }
     KService::Ptr find(const QString &alias) {
         if (!ready)
@@ -104,12 +112,23 @@ class ApplicationIndex : public QObject {
     quint64 requestedGeneration = 0;
     bool ready = false;
 };
+// The worker uses KDE configuration and service objects. Join it while Qt is
+// still alive, including in short-lived configuration hosts with no main exec().
+std::unique_ptr<ApplicationIndex> applicationIndex;
+
+void releaseIndex() {
+    applicationIndex.reset();
+}
+
+ApplicationIndex &index() {
+    if (!applicationIndex) {
+        applicationIndex = std::make_unique<ApplicationIndex>();
+        qAddPostRoutine(releaseIndex);
+    }
+    return *applicationIndex;
+}
 } // namespace
 
-static ApplicationIndex &index() {
-    static ApplicationIndex instance;
-    return instance;
-}
 QObject *applicationIndexNotifier() { return &index(); }
 
 KService::Ptr installedApplication(const QString &id) {

@@ -3,7 +3,7 @@
 pkgname=kwin6-script-windows2tray
 pkgver=4.0.0
 pkgrel=1
-pkgdesc='Minimize application windows to the tray in KDE Plasma 6 (KWin Windows2Tray)'
+pkgdesc='Hide and restore windows using the KDE Plasma 6 system tray'
 arch=('x86_64')
 url='https://github.com/PhobosK/kwin-windows2tray'
 license=('GPL-3.0-only')

@@ -39,7 +39,9 @@ permissions:
 cache-mode: none
 
 concurrency:
-  group: packages-${{ github.workflow }}-${{ github.event_name == 'push' && github.ref_name || inputs.tag || github.sha }}
+  group: packages-${{ github.workflow }}-${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+  # Keep a waiting publish when another build for the same tag is requested.
+  queue: max
   cancel-in-progress: false
 
 jobs:
@@ -133,9 +135,13 @@ jobs:
           if [[ -n "$tag" && "$tag" != "v$version" ]]; then
             echo "::error::Tag $tag does not match v$version."; exit 1
           fi
-          for file in distro/prepare.py distro/arch/PKGBUILD distro/gentoo/metadata/layout.conf distro/gentoo/profiles/repo_name distro/gentoo/kde-misc/kwin6-script-windows2tray/metadata.xml distro/debian/prepare.py distro/debian/control distro/debian/rules distro/debian/kwin6-script-windows2tray.install distro/rpm/kwin6-script-windows2tray.spec plugin/CMakeLists.txt; do
+          for file in source-files.txt distro/prepare.py distro/arch/PKGBUILD distro/gentoo/metadata/layout.conf distro/gentoo/profiles/repo_name distro/gentoo/kde-misc/kwin6-script-windows2tray/metadata.xml distro/debian/prepare.py distro/debian/control distro/debian/rules distro/debian/kwin6-script-windows2tray.install distro/rpm/kwin6-script-windows2tray.spec plugin/CMakeLists.txt; do
             test -s "$file" || { echo "::error::Missing packaging file: $file"; exit 1; }
           done
+
+          # Both manual installers must start from the release checkout.
+          ./install.sh --help > /dev/null
+          ./install-immutable.sh --help > /dev/null
 
           # All package targets use this one archive from the exact commit.
           # Its top-level directory matches the archive layout expected by
@@ -233,10 +239,50 @@ jobs:
           [[ "$(rpm -qp --qf '%{NAME}' "${rpms[0]}")" == 'kwin6-script-windows2tray' ]]
           [[ "$(rpm -qp --qf '%{VERSION}' "${rpms[0]}")" == "$VERSION" ]]
           [[ "$(rpm -qp --qf '%{ARCH}' "${rpms[0]}")" == 'x86_64' ]]
-          rpm -qpl "${rpms[0]}" | grep -F 'kcm_windows2tray.so'
-          rpm -qpl "${rpms[0]}" | grep -F 'icons/hicolor/48x48/apps/io.github.phobosk.Windows2Tray.png'
-          rpm -qpl "${rpms[0]}" | grep -F 'trayiconplugin.so'
-          rpm -qpl "${rpms[0]}" | grep -F 'windows2tray/'
+
+      - &verify_binary_payload
+        name: Verify packaged KWin script and native files
+        shell: bash
+        env:
+          ARCHIVE_NAME: ${{ needs.prepare.outputs.archive_name }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          packages=(dist/*.rpm dist/*.deb dist/*.pkg.tar.zst)
+          [[ ${#packages[@]} -eq 1 ]] || { echo '::error::Expected one binary package.'; exit 1; }
+          package="${packages[0]}"
+          case "$package" in
+            *.rpm)
+              libdir="$(rpm --eval '%{_libdir}')"
+              files="$(rpm -qp --qf '[%{FILEMODES:perms}\t%{FILENAMES}\n]' "$package" | awk -F '\t' '$1 ~ /^-/ {print $2}')"
+              ;;
+            *.deb)
+              libdir="/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)"
+              files="$(dpkg-deb --fsys-tarfile "$package" | tar -tf -)"
+              ;;
+            *.pkg.tar.zst)
+              libdir=/usr/lib
+              files="$(bsdtar -tf "$package")"
+              ;;
+          esac
+          files="$(sed -E 's@^\./@@; s@^/@@' <<< "$files")"
+          script=usr/share/kwin/scripts/windows2tray
+          qt="${libdir#/}/qt6"
+          module="$qt/qml/io/github/phobosk/windows2tray"
+          required=("$script/metadata.json" "$module/qmldir" "$module/libtrayiconplugin.so"
+                    "$qt/plugins/kwin/effects/configs/kcm_windows2tray.so" "usr/share/icons/hicolor/48x48/apps/io.github.phobosk.Windows2Tray.png")
+          for language in en bg; do
+            handbook="usr/share/doc/HTML/$language/kwin-windows2tray"
+            required+=("$handbook/index.docbook" "$handbook/index.cache.bz2")
+          done
+          manifest="$(tar -xOzf "_source/$ARCHIVE_NAME" "${ARCHIVE_NAME%.tar.gz}/source-files.txt")"
+          grep -Fxq 'package/contents/ui/main.qml' <<< "$manifest" || { echo '::error::Script entry point missing from source manifest.'; exit 1; }
+          while IFS= read -r path; do
+            if [[ "$path" == package/contents/* ]]; then required+=("$script/${path#package/}"); fi
+          done <<< "$manifest"
+          for path in "${required[@]}"; do
+            grep -Fxq -- "$path" <<< "$files" || { echo "::error::Missing $path in $package"; exit 1; }
+          done
 
       - name: Upload RPM artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -307,7 +353,7 @@ jobs:
           set -euo pipefail
           echo "$ARCHIVE_SHA256  _source/$ARCHIVE_NAME" | sha256sum --check --strict
           if [[ -n "$TAG" ]]; then commit_args=(); else commit_args=(--commit "$SHA"); fi
-          python3 distro/debian/prepare.py "$RUNNER_TEMP/deb-build" --archive "$GITHUB_WORKSPACE/_source/$ARCHIVE_NAME" "${commit_args[@]}"
+          python3 distro/debian/prepare.py "$RUNNER_TEMP/deb-build" --archive "$GITHUB_WORKSPACE/_source/$ARCHIVE_NAME" --sha256 "$ARCHIVE_SHA256" "${commit_args[@]}"
           cd "$RUNNER_TEMP/deb-build/kwin6-script-windows2tray-$VERSION"
           mk-build-deps --install --remove --tool 'apt-get -y --no-install-recommends' debian/control
           dpkg-buildpackage -b -us -uc -j2
@@ -316,12 +362,10 @@ jobs:
           [[ "$(dpkg-deb --field "$package" Package)" == 'kwin6-script-windows2tray' ]]
           [[ "$(dpkg-deb --field "$package" Version)" == "$DEB_VERSION" ]]
           [[ "$(dpkg-deb --field "$package" Architecture)" == 'amd64' ]]
-          dpkg-deb --contents "$package" | grep -F 'kcm_windows2tray.so'
-          dpkg-deb --contents "$package" | grep -F 'icons/hicolor/48x48/apps/io.github.phobosk.Windows2Tray.png'
-          dpkg-deb --contents "$package" | grep -F 'trayiconplugin.so'
-          dpkg-deb --contents "$package" | grep -F 'windows2tray/'
           mkdir -p "$GITHUB_WORKSPACE/dist"
           cp -v "$package" "$GITHUB_WORKSPACE/dist/kwin6-script-windows2tray_${DEB_VERSION}_${LABEL}_amd64.deb"
+
+      - *verify_binary_payload
 
       - name: Upload distro-specific DEB artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -380,13 +424,13 @@ jobs:
           packages=(kwin6-script-windows2tray-"$VERSION"-*-x86_64.pkg.tar.zst)
           [[ ${#packages[@]} -eq 1 && -s "${packages[0]}" ]]
           [[ "$(pacman -Qp "${packages[0]}")" == "kwin6-script-windows2tray $VERSION-"* ]]
-          pacman -Qlp "${packages[0]}" | grep -F 'kcm_windows2tray.so'
-          pacman -Qlp "${packages[0]}" | grep -F 'icons/hicolor/48x48/apps/io.github.phobosk.Windows2Tray.png'
-          pacman -Qlp "${packages[0]}" | grep -F 'trayiconplugin.so'
-          pacman -Qlp "${packages[0]}" | grep -F 'windows2tray/'
           mkdir -p "$GITHUB_WORKSPACE/dist"
           cp "${packages[0]}" "$GITHUB_WORKSPACE/dist/"
-          tar -czf "$GITHUB_WORKSPACE/dist/kwin6-script-windows2tray-$VERSION-archlinux-src.tar.gz" PKGBUILD .SRCINFO source-selection
+          recipe_files=(PKGBUILD .SRCINFO source-selection)
+          if [[ -z "$TAG" ]]; then recipe_files+=("$ARCHIVE_NAME"); fi
+          tar -czf "$GITHUB_WORKSPACE/dist/kwin6-script-windows2tray-$VERSION-archlinux-src.tar.gz" "${recipe_files[@]}"
+
+      - *verify_binary_payload
 
       - name: Upload Arch binary and source recipes
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -448,7 +492,9 @@ jobs:
           ebuild --force "$recipe" manifest
           cmp "$manifest" "$work/expected-Manifest"
           mkdir -p dist
-          tar -czf "dist/kwin6-script-windows2tray-$VERSION-gentoo-overlay.tar.gz" -C "$work/package" overlay source-selection
+          recipe_files=(overlay source-selection)
+          if [[ -z "$TAG" ]]; then recipe_files+=(distfiles); fi
+          tar -czf "dist/kwin6-script-windows2tray-$VERSION-gentoo-overlay.tar.gz" -C "$work/package" "${recipe_files[@]}"
 
       - name: Upload Gentoo source overlay
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

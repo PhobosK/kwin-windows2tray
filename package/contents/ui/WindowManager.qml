@@ -13,16 +13,11 @@ Item {
     property bool shuttingDown: false
     property var workspaceConnections: []
     property int trayIconCount: 0
-    property var trayIcons: new Object()
-    property var automaticMatches: new Object()
-    property var automaticPins: new Object()
-    property var automaticDecisions: new Object()
-    property var hiddenWindows: new Object()
-    property var startupProtections: new Object()
-    property var trackedWindows: new Object()
-    property var pendingWindows: new Object()
+    readonly property var trackedWindows: []
+    property double nextMatchOrder: 0
+    readonly property var protectedWindows: new Set()
+    readonly property var pendingWindows: ({first: null, last: null})
     property var pendingActivation: null
-    property var detectionHosts: []
     readonly property Component trayIconComponent: TrayIcon {
         countUseDot: root.countUseDot
         countDisplayLimit: root.countDisplayLimit
@@ -42,14 +37,33 @@ Item {
         function onAutomaticRuleCreated(windowId) { Utils.applyAutomaticRule(windowId); }
         // An older native plugin may still be resident until the next session.
         ignoreUnknownSignals: true
-        function onWindowDetectionChanged(active) {
-            Utils.setDetectionHostsHidden(active);
+        function onWindowRequested(windowId) {
+            const window = Utils.getWindow(windowId);
+            scriptConfig.setWindows(window ? [Utils.windowInfo(window)] : []);
         }
+        function onNativeTrayChanged() { root.reconcileNativeTray(); }
         function onReconciliationRequested() { root.reloadConfig(true); }
         function onSessionClosing() {
             if (typeof scriptConfig.terminateSessionWindows === "function")
                 scriptConfig.terminateSessionWindows(Workspace.windows);
         }
+    }
+
+    function reconcileNativeTray() {
+        const changed = [];
+        Utils.forEachTracked(tracked => {
+            const previous = tracked.behavior?.hasNativeTray;
+            if (typeof previous !== "boolean" || !tracked.window) return;
+            try {
+                if (scriptConfig.hasNativeTray(Utils.windowInfo(tracked.window)) !== previous)
+                    changed.push(tracked);
+            } catch (error) {
+                Utils.warnLifecycleFailure("check native tray", tracked.id, error);
+            }
+        });
+        // Schedule affected windows in their original first-match order.
+        changed.sort((a, b) => a.matchOrder - b.matchOrder);
+        for (const tracked of changed) Utils.queueWindow(tracked);
     }
 
     function reloadConfig(forceReconcile = false) {
@@ -59,13 +73,19 @@ Item {
         countDisplayLimit = config.countDisplayLimit;
         hideOnMinimize = config.hideOnMinimize;
         const behavior = JSON.stringify([config.rules, config.hideOnMinimize, config.startupAction]);
-        if (!forceReconcile && appliedBehavior === behavior) return;
+        const settingsChanged = appliedBehavior !== behavior;
+        if (!settingsChanged && !forceReconcile) return;
         appliedBehavior = behavior;
-        Utils.cancelAllStartupProtection();
-        Utils.cancelWindowActivation();
-        Workspace.windows.forEach(window => {
-            Utils.updateWindowIcon(window);
-            Utils.scheduleWindow(window);
+        if (settingsChanged) {
+            Utils.cancelAllStartupProtection();
+            Utils.cancelWindowActivation();
+        }
+        Utils.forEachWorkspaceWindow("reload window", window => {
+            const tracked = Utils.trackedForWindow(window);
+            if (tracked) {
+                Utils.queueWindow(tracked);
+                Utils.updateWindowIcon(tracked);
+            }
         });
     }
 
@@ -83,19 +103,20 @@ Item {
 
     ShortcutHandler {
         name: "Minimize to tray"
-        text: qsTranslate("Windows2Tray", "Minimize window to tray (sets skip Taskbar, Switcher & Pager)")
+        text: qsTranslate("Windows2Tray", "Minimize window to tray")
         sequence: "Meta+Ctrl+PgDown"
         onActivated: {
             const window = Utils.shortcutWindow(Workspace.activeWindow);
-            if (!window) return;
-            const restoring = Utils.cancelStartupProtection(window.internalId);
-            if (Utils.addTrayIcon(window)) Utils.toggleShowHide(window.internalId, restoring);
+            const tracked = Utils.trackedForWindow(window);
+            if (!tracked) return;
+            const restoring = Utils.cancelStartupProtection(tracked);
+            if (Utils.addTrayIcon(tracked)) Utils.toggleShowHide(tracked, restoring);
         }
     }
 
     ShortcutHandler {
         name: "Close or hide window to tray"
-        text: qsTranslate("Windows2Tray", "Close or hide window to tray (according to window rules)")
+        text: qsTranslate("Windows2Tray", "Close or hide window to tray")
         sequence: ""
         onActivated: Utils.closeOrHideWindow(Workspace.activeWindow)
     }
@@ -109,14 +130,21 @@ Item {
     }
 
     Component.onCompleted: {
-        Utils.connectSignal(workspaceConnections, Workspace.windowActivated, () => Utils.cancelActiveStartupProtection());
-        Utils.connectSignal(workspaceConnections, Workspace.currentActivityChanged, () => Utils.finishWindowActivation());
-        Utils.connectSignal(workspaceConnections, Workspace.windowAdded, window => {
-            Utils.setup(window);
-            Utils.scheduleWindow(window);
-        });
-        Utils.connectSignal(workspaceConnections, Workspace.windowRemoved, window => Utils.forgetWindow(window));
-        Workspace.windows.forEach(window => Utils.setup(window));
+        try {
+            Utils.connectSignal(workspaceConnections, Workspace, "windowActivated", () => Utils.cancelActiveStartupProtection());
+            Utils.connectSignal(workspaceConnections, Workspace, "currentActivityChanged", () => Utils.finishWindowActivation());
+            Utils.connectSignal(workspaceConnections, Workspace, "windowAdded", window => {
+                const tracked = Utils.setup(window);
+                if (tracked) Utils.scheduleWindow(tracked);
+            });
+            Utils.connectSignal(workspaceConnections, Workspace, "windowRemoved", window => Utils.forgetWindow(window));
+        } catch (error) {
+            shuttingDown = true;
+            Utils.disconnectSignals(workspaceConnections);
+            Utils.warnLifecycleFailure("track workspace", "", error);
+            return;
+        }
+        Utils.forEachWorkspaceWindow("track window", window => Utils.setup(window));
         reloadConfig();
     }
 

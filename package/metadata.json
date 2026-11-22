@@ -18,7 +18,7 @@
             }
         ],
         "BugReportUrl": "https://github.com/PhobosK/kwin-windows2tray/issues",
-        "Description": "Minimize active window to the System tray and skip Taskbar, Switcher and Pager",
+        "Description": "Hide and restore application windows using the system tray",
         "EnabledByDefault": false,
         "Id": "windows2tray",
         "License": "GPLv3",
@@ -27,7 +27,7 @@
         "Version": "4.0.0",
         "Website": "https://github.com/PhobosK/kwin-windows2tray",
         "Name[bg]": "KWin Windows2Tray",
-        "Description[bg]": "Минимизиране на прозорци в системната област и скриване от лентата със задачи, превключвателя и прегледа на работните плотове"
+        "Description[bg]": "Минимизиране на прозорци в системната област"
     },
     "X-Plasma-API": "declarativescript",
     "X-Plasma-API-Minimum-Version": "6.0",

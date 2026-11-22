@@ -209,8 +209,12 @@
             <translation>Ако приложение веднага възстанови прозореца си след стартиране в системната област, скрива го още веднъж в рамките на 1,5 секунди, освен ако не стане активно. Показването, откачането и активирането отменят опита. Възстановяване от потребителя без активиране също може да бъде повторно скрито; оставете изключено, ако пречи.</translation>
         </message>
         <message>
+            <source>On hides matching windows in the tray when minimized. Off keeps ordinary minimization. Use global Hide on minimize setting follows the choice on the Tray &amp; badges page.</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>On hides matching windows in the tray when minimized. Off keeps ordinary minimization. Use global follows Hide on minimize on the Tray &amp; badges page.</source>
-            <translation>„Включено“ скрива съответстващите прозорци в системната област при минимизиране. „Изключено“ запазва обикновеното минимизиране. Общата настройка следва „Скриване при минимизиране“ от страницата „Системна област и броячи“.</translation>
+            <translation type="vanished">„Включено“ скрива съответстващите прозорци в системната област при минимизиране. „Изключено“ запазва обикновеното минимизиране. Общата настройка следва „Скриване при минимизиране“ от страницата „Системна област и броячи“.</translation>
         </message>
         <message>
             <source>Use global Hide on minimize setting</source>
@@ -261,12 +265,12 @@
             <translation>Изход при напускане на сесията</translation>
         </message>
         <message>
-            <source>During logout, restart or shutdown, send SIGTERM if KDE has disabled closing for a matching window. This terminates its whole process, possibly without save prompts. Requires a verified native Wayland process, Linux 6.13+ and an adapter built for the running KWin. Processes sharing protected or unmatched windows, and XWayland windows, are left alone. Cancelling logout cannot restore a terminated application.</source>
-            <translation>При изход от сесията, рестартиране или изключване изпраща SIGTERM, ако KDE е забранило затварянето на съответстващ прозорец. Това прекратява целия процес, възможно без запитване за запис. Изисква проверен роден процес на Wayland, Linux 6.13+ и адаптер за работещата версия на KWin. Процеси със защитени или несъответстващи прозорци и прозорци на XWayland не се засягат. Отмяната на изхода не възстановява прекратено приложение.</translation>
+            <source>During logout, restart or shutdown, send SIGTERM to a verified native Wayland process if KDE blocks closing a matching window. Save your work first because the signal can end the process and all its windows without a save prompt. An application that exits stays closed if you cancel logout. Windows2Tray skips processes with protected or unmatched windows. Requires Linux 6.13 or later and an adapter built for your running KWin version.</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>Quit on logout is unavailable: this build has no matching KWin adapter.</source>
-            <translation>Изходът при напускане на сесията не е наличен: тази компилация няма съответстващ адаптер за KWin.</translation>
+            <source>During logout, restart or shutdown, send SIGTERM if KDE has disabled closing for a matching window. This terminates its whole process, possibly without save prompts. Requires a verified native Wayland process, Linux 6.13+ and an adapter built for the running KWin. Processes sharing protected or unmatched windows, and XWayland windows, are left alone. Cancelling logout cannot restore a terminated application.</source>
+            <translation type="vanished">При изход от сесията, рестартиране или изключване изпраща SIGTERM, ако KDE е забранило затварянето на съответстващ прозорец. Това прекратява целия процес, възможно без запитване за запис. Изисква проверен роден процес на Wayland, Linux 6.13+ и адаптер за работещата версия на KWin. Процеси със защитени или несъответстващи прозорци и прозорци на XWayland не се засягат. Отмяната на изхода не възстановява прекратено приложение.</translation>
         </message>
         <message>
             <source>Override the tray icon</source>
@@ -553,6 +557,10 @@
             <translation>Това е защитен системен прозорец. Изберете обикновен прозорец на приложение.</translation>
         </message>
         <message>
+            <source>Window preview requires a registered settings window. Close and reopen Windows2Tray settings.</source>
+            <translation>За преглед на прозорците е нужен регистриран прозорец с настройки. Затворете и отворете отново настройките на Windows2Tray.</translation>
+        </message>
+        <message>
             <source>Enable Windows2Tray to preview open windows. Detection still works while the script is disabled.</source>
             <translation>Включете Windows2Tray за преглед на отворените прозорци. Разпознаването работи и при изключен скрипт.</translation>
         </message>
@@ -659,6 +667,42 @@
     <context>
         <name>ScriptConfig</name>
         <message>
+            <source>This build does not include tray input recovery.</source>
+            <translation>Тази компилация не включва възстановяване на входа за системната област.</translation>
+        </message>
+        <message>
+            <source>Tray input recovery requires a Plasma Wayland session.</source>
+            <translation>Възстановяването на входа за системната област изисква сесия на Plasma с Wayland.</translation>
+        </message>
+        <message>
+            <source>The installed tray input recovery helper is missing or cannot be executed.</source>
+            <translation>Помощната програма за възстановяване на входа за системната област липсва или не може да се изпълни.</translation>
+        </message>
+        <message>
+            <source>This build does not include the native Wayland adapter.</source>
+            <translation>Тази компилация не включва адаптера за Wayland.</translation>
+        </message>
+        <message>
+            <source>Quit on logout requires a Plasma Wayland session.</source>
+            <translation>Изходът при напускане на сесията изисква сесия на Plasma с Wayland.</translation>
+        </message>
+        <message>
+            <source>The running kernel cannot verify process handles for logout.</source>
+            <translation>Работещото ядро не може да удостовери манипулаторите на процесите при излизане от сесията.</translation>
+        </message>
+        <message>
+            <source>The native adapter could not be loaded for the running KWin version.</source>
+            <translation>Адаптерът за Wayland не може да се зареди за работещата версия на KWin.</translation>
+        </message>
+        <message>
+            <source>Enable Windows2Tray in KWin Scripts to use this feature.</source>
+            <translation>За да използвате тази възможност, включете Windows2Tray в „Скриптове на KWin“.</translation>
+        </message>
+        <message>
+            <source>KWin session notifications are unavailable.</source>
+            <translation>Известията от KWin за състоянието на сесията са недостъпни.</translation>
+        </message>
+        <message>
             <source>Developed and maintained by PhobosK. Based on &lt;a href="https://github.com/luisbocanegra/kwin-minimize2tray"&gt;KWin Minimize2Tray by Luis Bocanegra&lt;/a&gt;.</source>
             <translation>Разработка и поддръжка от PhobosK. Основан на &lt;a href="https://github.com/luisbocanegra/kwin-minimize2tray"&gt;KWin Minimize2Tray от Luis Bocanegra&lt;/a&gt;.</translation>
         </message>
@@ -730,19 +774,31 @@
             <translation>Изход</translation>
         </message>
         <message>
+            <source>Ask this window to close. If KDE blocks closing a native Wayland window, the matching KWin adapter can send the close request. The application decides how to respond.</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>Request closing this window. Native Wayland windows use the matching KWin adapter when KDE disables closing. This does not kill the application process or change KDE rules; the application may ignore the request.</source>
-            <translation>Изпращане на заявка за затваряне само на този прозорец. За родни прозорци на Wayland се използва съответстващият адаптер за KWin, когато KDE забранява затварянето. Процесът не се прекратява и правилата на KDE не се променят; приложението може да пренебрегне заявката.</translation>
+            <translation type="vanished">Изпращане на заявка за затваряне само на този прозорец. За родни прозорци на Wayland се използва съответстващият адаптер за KWin, когато KDE забранява затварянето. Процесът не се прекратява и правилата на KDE не се променят; приложението може да пренебрегне заявката.</translation>
         </message>
     </context>
     <context>
         <name>Windows2Tray</name>
         <message>
+            <source>Minimize window to tray</source>
+            <translation>Минимизиране на прозореца в системната област</translation>
+        </message>
+        <message>
             <source>Minimize window to tray (sets skip Taskbar, Switcher &amp; Pager)</source>
-            <translation>Минимизиране на прозореца в системната област (скрива го от лентата със задачи, превключвателя и прегледа на работните плотове)</translation>
+            <translation type="vanished">Минимизиране на прозореца в системната област (скрива го от лентата със задачи, превключвателя и прегледа на работните плотове)</translation>
+        </message>
+        <message>
+            <source>Close or hide window to tray</source>
+            <translation>Затваряне или скриване на прозореца в системната област</translation>
         </message>
         <message>
             <source>Close or hide window to tray (according to window rules)</source>
-            <translation>Затваряне или скриване на прозореца в системната област (според правилата за прозорци)</translation>
+            <translation type="vanished">Затваряне или скриване на прозореца в системната област (според правилата за прозорци)</translation>
         </message>
         <message>
             <source>Add tray rule…</source>
@@ -775,6 +831,10 @@
         <message>
             <source>The existing rule already uses these specific properties. Edit that rule instead.</source>
             <translation>Съществуващото правило вече използва точно тези свойства. Редактирайте него.</translation>
+        </message>
+        <message>
+            <source>The rules exceed the 2 MiB size limit.</source>
+            <translation>Правилата надвишават ограничението от 2 MiB.</translation>
         </message>
         <message>
             <source>The rules exceed the 1 MiB size limit.</source>
@@ -1105,6 +1165,10 @@
             <translation>Друг прозорец за настройки записва промени. Предишният скрипт не може да бъде изключен.</translation>
         </message>
         <message>
+            <source>The previous installation changed. Check it in KWin Scripts.</source>
+            <translation>Предишната инсталация се промени. Проверете я в „Скриптове на KWin“.</translation>
+        </message>
+        <message>
             <source>The previous script is locked on. Disable it before starting KWin Windows2Tray.</source>
             <translation>Предишният скрипт е принудително включен. Изключете го, преди да стартирате KWin Windows2Tray.</translation>
         </message>
@@ -1236,8 +1300,12 @@
             <translation>Действие по подразбиране при минимизиране за правила с общата настройка и ръчно закачени прозорци без съответстващо правило. Изричното „Включено“ или „Изключено“ в правило има предимство.</translation>
         </message>
         <message>
+            <source>Applies to rules that use the global minimize setting and to manually pinned windows without a matching rule. A rule’s On or Off choice takes priority.</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>Default for rules using ‘Use global setting’ and for manually pinned windows without a matching rule. Per-rule On or Off overrides this default.</source>
-            <translation>По подразбиране за правила с „Използване на общата настройка“ и ръчно закачени прозорци без съответстващо правило. Изричният избор в правилото има предимство.</translation>
+            <translation type="vanished">По подразбиране за правила с „Използване на общата настройка“ и ръчно закачени прозорци без съответстващо правило. Изричният избор в правилото има предимство.</translation>
         </message>
         <message>
             <source>Counter as dot</source>
@@ -1284,12 +1352,12 @@
             <translation>Възстановяване на заседнал XEmbed вход (Wayland)</translation>
         </message>
         <message>
-            <source>Off by default. While Windows2Tray icons exist, check verified XEmbedSNIProxy containers for input regions stuck for at least one second. Clear only those stale regions when no mouse button is held. No services are restarted and native tray registrations are preserved. Requires the optional XCB recovery helper; unidentified containers are left untouched.</source>
-            <translation>Изключено по подразбиране. Докато има икони на Windows2Tray, проверява потвърдени контейнери на XEmbedSNIProxy за входни области, заседнали поне една секунда. Изчиства само тях, когато няма натиснат бутон на мишката. Не рестартира услуги и запазва регистрациите в системната област. Изисква незадължителния помощник за XCB; неразпознатите контейнери не се засягат.</translation>
+            <source>Try this if part of a tray icon is unclickable in a Plasma Wayland session. The optional helper checks verified XEmbed tray areas for input that stays stuck for at least one second. It waits for mouse buttons and layout activity to settle and keeps tray services and registrations in place. Off by default.</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>Tray input recovery is unavailable in this build. No proxy windows will be changed.</source>
-            <translation>Възстановяването на входа в системната област не е налично в тази компилация. Прозорците на проксито няма да се променят.</translation>
+            <source>Off by default. While Windows2Tray icons exist, check verified XEmbedSNIProxy containers for input regions stuck for at least one second. Clear only those stale regions when no mouse button is held. No services are restarted and native tray registrations are preserved. Requires the optional XCB recovery helper; unidentified containers are left untouched.</source>
+            <translation type="vanished">Изключено по подразбиране. Докато има икони на Windows2Tray, проверява потвърдени контейнери на XEmbedSNIProxy за входни области, заседнали поне една секунда. Изчиства само тях, когато няма натиснат бутон на мишката. Не рестартира услуги и запазва регистрациите в системната област. Изисква незадължителния помощник за XCB; неразпознатите контейнери не се засягат.</translation>
         </message>
         <message>
             <source>Windows2Tray, System Settings, configuration hosts, modal dialogs and system surfaces are protected from hiding.</source>
@@ -1368,6 +1436,22 @@
             <translation>Записът е неуспешен. Незапазените промени остават налични; проверете дали kwinrc позволява запис.</translation>
         </message>
         <message>
+            <source>This build does not include tray input recovery.</source>
+            <translation>Тази компилация не включва възстановяване на входа за системната област.</translation>
+        </message>
+        <message>
+            <source>This build does not include the native Wayland adapter.</source>
+            <translation>Тази компилация не включва адаптера за Wayland.</translation>
+        </message>
+        <message>
+            <source>Windows2Tray could not check this feature. Enable the script in KWin Scripts, or log out and back in after an upgrade.</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>The running Windows2Tray script could not confirm support. Enable it or start a new session after upgrading.</source>
+            <translation type="vanished">Работещият скрипт Windows2Tray не успя да потвърди поддръжката. Включете скрипта или започнете нова сесия след обновяване.</translation>
+        </message>
+        <message>
             <source>Finish the open dialog and apply or discard pending changes before adding an automatic rule.</source>
             <translation>Завършете отворения диалог и приложете или отхвърлете незаписаните промени, преди да добавите автоматично правило.</translation>
         </message>
@@ -1378,6 +1462,10 @@
         <message>
             <source>KWin did not return a valid application window.</source>
             <translation>KWin не върна валиден прозорец на приложение.</translation>
+        </message>
+        <message>
+            <source>Close and reopen Windows2Tray settings before adding an automatic rule.</source>
+            <translation>Затворете и отворете отново настройките на Windows2Tray, преди да добавите автоматично правило.</translation>
         </message>
         <message>
             <source>Enable Windows2Tray before adding an automatic rule.</source>
@@ -1464,8 +1552,12 @@
             <translation>Запазва правилото точно както е създадено и приключва без отваряне на редактор. Белегът „Автоматично създадено“ остава. Escape също запазва записаното правило.</translation>
         </message>
         <message>
+            <source>Resolve the stored rule error before importing. Open View as text… and choose Save a copy… to keep the original rules for recovery.</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>Resolve the stored rule error before importing. View as text can save a recovery copy.</source>
-            <translation>Отстранете грешката в записаните правила преди внасяне. „Преглед като текст“ позволява да запишете копие за възстановяване.</translation>
+            <translation type="vanished">Отстранете грешката в записаните правила преди внасяне. „Преглед като текст“ позволява да запишете копие за възстановяване.</translation>
         </message>
         <message>
             <source>Import Windows2Tray configuration</source>
@@ -1580,8 +1672,12 @@
             <translation>JSON само за четене. Включва всички включени и изключени правила и незаписаните промени.</translation>
         </message>
         <message>
-            <source>Stored rule text could not be parsed. It is shown unchanged for recovery.</source>
-            <translation>Текстът на записаните правила не може да се разчете. Показан е непроменен за възстановяване.</translation>
+            <source>Stored rule text is available for recovery.</source>
+            <translation>Записаният текст на правилата е наличен за възстановяване.</translation>
+        </message>
+        <message>
+            <source>Only the beginning is displayed. Copy all and Save a copy keep the full text.</source>
+            <translation>Показано е само началото. „Копиране на всичко“ и „Запазване на копие“ запазват целия текст.</translation>
         </message>
         <message>
             <source>Read-only JSON for every rule, including disabled rules and pending edits. If stored rules are invalid, their original text is shown for recovery.</source>
@@ -1596,16 +1692,16 @@
             <translation>Копиране на всичко</translation>
         </message>
         <message>
-            <source>Copy all the rule JSON shown here to the clipboard.</source>
-            <translation>Копира целия показан JSON на правилата в клипборда.</translation>
+            <source>Copy the complete rule text to the clipboard.</source>
+            <translation>Копира пълния текст на правилата в клипборда.</translation>
         </message>
         <message>
             <source>Save a copy…</source>
             <translation>Запис на копие…</translation>
         </message>
         <message>
-            <source>Save only the rule text shown here. For an importable backup of rules and options, choose Export configuration.</source>
-            <translation>Записва само показания текст на правилата. За резервно копие с правила и настройки, което може да бъде внесено, изберете „Изнасяне на конфигурация“.</translation>
+            <source>Save the complete rule text. For an importable backup of rules and options, choose Export configuration.</source>
+            <translation>Записва пълния текст на правилата. За резервно копие с правила и настройки, което може да бъде внесено, изберете „Изнасяне на конфигурация“.</translation>
         </message>
         <message>
             <source>Back up these rules together with all options and sorting.</source>

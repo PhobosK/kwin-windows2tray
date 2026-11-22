@@ -3,8 +3,10 @@
 #include <KConfig>
 #include <QVariantList>
 #include <QVariantMap>
+#include <optional>
 
 class QObject;
+class KConfigGroup;
 
 namespace Windows2Tray {
 inline constexpr auto ApplicationId = "io.github.phobosk.Windows2Tray";
@@ -20,12 +22,20 @@ QVariantMap automaticRule(const QVariantMap &window, const QVariantMap &widerRul
                           QString &error);
 QString encodeRules(const QVariantList &rules, bool indented = false);
 bool decodeRules(const QString &json, QVariantList &rules, QString &error);
-QVariantList readRules(KConfig &config, QString &error);
-QVariantMap readSettings(KConfig &config);
+struct RuleLoadResult {
+    std::optional<QVariantList> rules; // Valid read-only rules can accompany a persistence warning.
+    QString error;
+    QString busyLock;
+    const char *sourceGroup = ConfigGroup;
+};
+std::optional<QVariantList> readStoredRules(const KConfigGroup &group, QString &warning);
+RuleLoadResult readRules(KConfig &config);
+QVariantMap readSettings(KConfig &config, const char *groupName = ConfigGroup);
 QString desktopIdentity(QString value);
 bool protectedIdentity(const QString &value);
 bool protectedWindow(const QVariantMap &window);
 QString windowType(const QVariantMap &window);
+QString eligibleWindowType(const QVariantMap &window);
 QString matchFailure(const QVariantMap &rule, const QVariantMap &window);
 QString ruleSummary(const QVariantMap &rule);
 QString searchText(const QVariantMap &rule);

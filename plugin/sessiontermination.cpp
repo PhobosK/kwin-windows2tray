@@ -13,7 +13,7 @@
 #include <QMetaEnum>
 #include <QMetaProperty>
 #include <QSet>
-#include <QTimer>
+#include <QThread>
 #include <dlfcn.h>
 #if __has_include(<linux/pidfd.h>)
 #include <linux/pidfd.h>
@@ -72,6 +72,18 @@ bool processIdentity(int descriptor, QByteArray &identity, qint64 &pid, QString 
 }
 } // namespace
 
+bool kernelSupportsProcessIdentity() {
+#if defined(PIDFD_GET_INFO) && defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
+    const ProcessHandle self(syscall(SYS_pidfd_open, getpid(), 0));
+    struct pidfd_info info{};
+    info.mask = PIDFD_INFO_PID | PIDFD_INFO_CREDS;
+    return self.fd >= 0 && ioctl(self.fd, PIDFD_GET_INFO, &info) == 0 &&
+           (info.mask & (PIDFD_INFO_PID | PIDFD_INFO_CREDS)) == (PIDFD_INFO_PID | PIDFD_INFO_CREDS);
+#else
+    return false;
+#endif
+}
+
 QString sessionProcessPluginPath() {
     // Resolve beside this loaded library, including user-prefix and staged installs.
     Dl_info info{};
@@ -80,75 +92,109 @@ QString sessionProcessPluginPath() {
     return QFileInfo(QString::fromLocal8Bit(info.dli_fname)).absolutePath() + QStringLiteral("/sessionprocess.so");
 }
 
-bool SessionTermination::setSource(QObject *source) {
-    m_source = source;
-    m_property = -1;
-    if (!source || source->thread() != thread() || !source->inherits("KWin::EffectsHandler"))
-        return false;
-    const int index = source->metaObject()->indexOfProperty("sessionState");
-    if (index < 0)
-        return false;
-    const auto property = source->metaObject()->property(index);
-    bool valid = false;
-    const int quitting = property.enumerator().keyToValue("Quitting", &valid);
-    if (!property.isReadable() || !property.isEnumType() || !property.hasNotifySignal() || !valid)
-        return false;
-    m_property = index;
-    m_quitting = quitting;
-    return true;
+namespace {
+QObject *effectsHandler() {
+    auto source = QDBusConnection::sessionBus().objectRegisteredAt(QStringLiteral("/Effects"));
+    if (!source || source->thread() != QThread::currentThread() || !source->inherits("KWin::EffectsHandler"))
+        return nullptr;
+    return source;
 }
 
-SessionTermination::SessionTermination(QObject *source, QObject *notifications, QObject *parent)
-    : QObject(parent), m_notifications(notifications) {
-    setSource(source);
-    if (!notifications || notifications->thread() != thread() || !notifications->inherits("KWin::SessionManager")) {
-        m_property = -1;
-        return;
-    }
-    // SessionManager survives effects/compositor recreation. Its signal is
-    // emitted after updating the state read by EffectsHandler's property.
-    const int index = notifications->metaObject()->indexOfSignal("stateChanged()");
-    const auto slot = staticMetaObject.method(staticMetaObject.indexOfSlot("stateChanged()"));
-    if (index < 0 || !QObject::connect(notifications, notifications->metaObject()->method(index), this, slot)) {
-        m_property = -1;
-        return;
-    }
-    // Loading/reloading the script during logout must never terminate applications.
-    m_wasClosing = closing();
-    m_handled = m_wasClosing;
+QMetaProperty sessionStateProperty(const QObject *source) {
+    if (!source)
+        return {};
+    const auto meta = source->metaObject();
+    const auto property = meta->property(meta->indexOfProperty("sessionState"));
+    if (!property.isReadable() || !property.isEnumType() || !property.hasNotifySignal())
+        return {};
+    const auto states = property.enumerator();
+    bool hasNormal = false;
+    bool hasQuitting = false;
+    states.keyToValue("Normal", &hasNormal);
+    states.keyToValue("Quitting", &hasQuitting);
+    return hasNormal && hasQuitting ? property : QMetaProperty{};
+}
+} // namespace
+
+SessionTermination::SessionTermination(QObject *parent) : QObject(parent) {
+    m_dispatch.setSingleShot(true);
+    connect(&m_dispatch, &QTimer::timeout, this, [this]() {
+        if (currentState() != State::Quitting)
+            return;
+        QPointer<SessionTermination> self(this);
+        m_delivering = true;
+        Q_EMIT closingRequested(); // The QML handler supplies Workspace.windows synchronously.
+        if (self)
+            self->m_delivering = false;
+    });
 }
 
-bool SessionTermination::closing() const {
-    if (!m_source || !m_notifications || m_property < 0)
-        return false;
+bool SessionTermination::supported() {
+    return sessionStateProperty(effectsHandler()).isValid();
+}
+
+void SessionTermination::observe(bool enabled) {
+    auto source = enabled ? effectsHandler() : nullptr;
+    if (source == m_source && (source || !m_property.isValid()))
+        return;
+    m_dispatch.stop();
+    m_delivering = false;
+    ++m_generation;
+    disconnect(m_stateConnection);
+    m_source.clear();
+    m_property = sessionStateProperty(source);
+    if (m_property.isValid()) {
+        const auto slot = staticMetaObject.method(staticMetaObject.indexOfSlot("stateChanged()"));
+        // KWin forwards SessionManager state changes on the same object that provides the value.
+        // Read it at emission. A queued notification can otherwise survive disconnect and rebind.
+        m_stateConnection = connect(source, m_property.notifySignal(), this, slot, Qt::DirectConnection);
+        if (m_stateConnection)
+            m_source = source;
+    }
+    // First observation establishes a baseline, including after compositor recreation.
+    m_lastState = currentState();
+}
+
+SessionTermination::State SessionTermination::currentState() const {
+    if (!m_source || m_source != effectsHandler())
+        return State::Unknown;
     bool valid = false;
-    const int state = m_source->metaObject()->property(m_property).read(m_source).toInt(&valid);
-    return valid && state == m_quitting;
+    const auto value = m_property.read(m_source).toInt(&valid);
+    const auto name = valid ? m_property.enumerator().valueToKey(value) : nullptr;
+    if (!name)
+        return State::Unknown;
+    if (qstrcmp(name, "Quitting") == 0)
+        return State::Quitting;
+    if (qstrcmp(name, "Normal") == 0 || qstrcmp(name, "Saving") == 0)
+        return State::NotQuitting;
+    return State::Unknown;
 }
 
 void SessionTermination::stateChanged() {
-    if ((!m_source || m_property < 0) &&
-        !setSource(QDBusConnection::sessionBus().objectRegisteredAt(QStringLiteral("/Effects"))))
+    // Session state belongs to KWin's main thread. Ignore foreign emissions before touching it.
+    if (QThread::currentThread() != thread() || !m_source || sender() != m_source)
         return;
-    const bool nowClosing = closing();
-    if (nowClosing == m_wasClosing)
+    const auto state = currentState();
+    if (state == m_lastState)
         return;
-    m_wasClosing = nowClosing;
-    m_handled = false;
-    const auto generation = ++m_generation;
-    if (nowClosing) {
-        QTimer::singleShot(0, this, [this, generation]() {
-            if (generation == m_generation && closing() && !m_handled)
-                Q_EMIT closingRequested();
-        });
-    }
+    ++m_generation;
+    m_delivering = false;
+    m_dispatch.stop();
+    if (m_lastState == State::NotQuitting && state == State::Quitting)
+        m_dispatch.start(0);
+    m_lastState = state;
+}
+
+bool SessionTermination::canTerminate() const {
+    return m_delivering && currentState() == State::Quitting;
 }
 
 void SessionTermination::terminate(const QVariantList &windows, const QVariantList &rules,
                                    const SessionProcess &process) {
-    if (!closing() || m_handled)
+    if (!canTerminate())
         return;
-    m_handled = true;
+    m_delivering = false; // Consume the request once, even if the same QML handler calls twice.
+    const auto generation = m_generation;
     QVariantList activeRules;
     for (const auto &value : rules) {
         const auto rule = value.toMap();
@@ -162,6 +208,8 @@ void SessionTermination::terminate(const QVariantList &windows, const QVariantLi
     QSet<QByteArray> blocked;
     QSet<qint64> unverifiedPids;
     for (const auto &value : windows) {
+        if (generation != m_generation)
+            return;
         auto window = value.value<QObject *>();
         if (!window || window->thread() != thread() || !window->inherits("KWin::Window") ||
             window->property("deleted").toBool())
@@ -185,7 +233,7 @@ void SessionTermination::terminate(const QVariantList &windows, const QVariantLi
     QSet<QByteArray> attempted;
     QSet<qint64> reportedFailures;
     for (const auto &window : nativeWindows) {
-        if (!closing())
+        if (generation != m_generation || currentState() != State::Quitting)
             return;
         if (!window)
             continue;
@@ -219,7 +267,7 @@ void SessionTermination::terminate(const QVariantList &windows, const QVariantLi
                                    : failure);
             continue;
         }
-        if (!closing())
+        if (generation != m_generation || currentState() != State::Quitting)
             return;
         if (!window || window->property("deleted").toBool() || window->property("closeable").toBool())
             continue;

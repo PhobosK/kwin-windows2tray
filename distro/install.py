@@ -5,15 +5,16 @@ import argparse
 import json
 import os
 import re
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 # Do not create bytecode files beside the repository's helper modules.
 sys.dont_write_bytecode = True
 import source
+from manual_install import ManualInstall, check_directories
 
 
 def warn_legacy_installations(prefix):
@@ -48,20 +49,29 @@ def warn_legacy_installations(prefix):
               file=sys.stderr)
 
 
-def staged_files(stage, prefix, data):
-    script = prefix / "share/kwin/scripts" / source.SCRIPT_ID
-    # ECM defaults are computed variables, not necessarily populated cache entries.
-    # Accept the module's conventional lib, lib64 and multiarch Qt6 layouts only.
-    qml_pattern = re.compile(r"lib(?:64)?/(?:[^/]+/){0,2}qml/io/github/phobosk/windows2tray/.+")
-    kcm_pattern = re.compile(r"lib(?:64)?/(?:[^/]+/){0,2}plugins/kwin/effects/configs/kcm_windows2tray\.so")
-    # Only known handbook, catalog, launcher and application-icon paths are allowed.
-    handbook = prefix / "share/doc/HTML/en/kwin-windows2tray"
-    data_files = {handbook / "index.docbook", handbook / "index.cache.bz2",
-                  prefix / "share/doc/HTML/bg/kwin-windows2tray/index.docbook",
-                  prefix / "share/doc/HTML/bg/kwin-windows2tray/index.cache.bz2",
-                  prefix / "share/kwin-windows2tray/translations/windows2tray_bg.qm",
-                  prefix / "share/applications/io.github.phobosk.Windows2Tray.desktop"}
-    data_files.update(prefix / "share" / path for path in source.application_icon_paths())
+# Relative to the selected prefix, shared by staged validation and ownership recovery.
+SCRIPT = Path("share/kwin/scripts") / source.SCRIPT_ID
+DATA_FILES = {
+    *(f"share/doc/HTML/{lang}/kwin-windows2tray/{name}"
+      for lang in ("en", "bg") for name in ("index.docbook", "index.cache.bz2")),
+    "share/kwin-windows2tray/translations/windows2tray_bg.qm",
+    "share/applications/io.github.phobosk.Windows2Tray.desktop",
+    *("share/" + path for path in source.application_icon_paths()),
+}
+QML = re.compile(r"lib(?:64)?/(?:[^/]+/){0,2}qml/io/github/phobosk/windows2tray/(?P<member>.+)")
+KCM = re.compile(r"lib(?:64)?/(?:[^/]+/){0,2}plugins/kwin/effects/configs/kcm_windows2tray\.so")
+
+
+def allowed_file(name, kcm=True):
+    path = Path(name)
+    if path.is_absolute() or path.as_posix() != name or ".." in path.parts or any(ord(c) < 32 for c in name):
+        return False
+    return bool(name.startswith(SCRIPT.as_posix() + "/") or name in DATA_FILES or QML.fullmatch(name)
+                or kcm and KCM.fullmatch(name))
+
+
+def staged_files(stage, prefix, data, root):
+    script = prefix / SCRIPT
     files = []
     for path in sorted(stage.rglob("*")):
         source.require(not path.is_symlink(), f"Staged symlinks are not supported: {path}")
@@ -71,12 +81,20 @@ def staged_files(stage, prefix, data):
         destination = Path("/") / path.relative_to(stage)
         source.require(destination.is_relative_to(prefix), f"Staged path escapes the prefix: {destination}")
         relative = destination.relative_to(prefix).as_posix()
-        source.require(destination.is_relative_to(script) or destination in data_files or qml_pattern.fullmatch(relative) or
-                       data["capabilities"]["kcm"] and kcm_pattern.fullmatch(relative),
-                       f"Unexpected staged file: {destination}")
+        source.require(allowed_file(relative, data["capabilities"]["kcm"]), f"Unexpected staged file: {destination}")
         files.append((path, destination))
-    source.require(data_files <= {destination for _, destination in files},
-                   "The staged handbook, translation catalog, configuration launcher or application icons are incomplete.")
+    installed = {dest.relative_to(prefix).as_posix() for _, dest in files}
+    required = DATA_FILES.union((SCRIPT / name.removeprefix("package/")).as_posix()
+                                for name in source.script_resources(root))
+    missing = sorted(required - installed)
+    source.require(not missing, f"Incomplete staged installation, missing: {', '.join(missing)}")
+    plugins = [Path(name) for name in installed
+               if (match := QML.fullmatch(name)) and match["member"] == "libtrayiconplugin.so"]
+    source.require(len(plugins) == 1, "The staged tray plugin is missing or duplicated.")
+    qmldir = plugins[0].with_name("qmldir")
+    source.require(qmldir.as_posix() in installed, f"Missing staged QML module descriptor: {qmldir}")
+    source.require(not data["capabilities"]["kcm"] or sum(bool(KCM.fullmatch(name)) for name in installed) == 1,
+                   "The staged KCM is missing or duplicated.")
     installed_script = stage / script.relative_to("/")
     metadata = json.loads((installed_script / "metadata.json").read_text())
     source.require(metadata["KPlugin"]["Id"] == source.SCRIPT_ID and metadata["KPlugin"]["Version"] == data["version"],
@@ -84,19 +102,7 @@ def staged_files(stage, prefix, data):
     provenance = installed_script / "source.json"
     source.write_new(provenance, (json.dumps(data, indent=2, sort_keys=True) + "\n").encode())
     files.append((provenance, script / "source.json"))
-    source.require(sum(destination.name == "libtrayiconplugin.so" for _, destination in files) == 1, "The staged tray plugin is missing or duplicated.")
-    source.require(not data["capabilities"]["kcm"] or
-                   sum(destination.name == "kcm_windows2tray.so" for _, destination in files) == 1, "The staged KCM is missing or duplicated.")
     return files
-
-
-def check_destination(path, boundary):
-    # Refuse existing leaf/ancestor symlinks instead of writing through them.
-    source.require(path.is_relative_to(boundary), "Installation target escapes its prefix.")
-    for candidate in (path, *path.parents):
-        source.require(not candidate.is_symlink(), f"Installation target is a symlink: {candidate}")
-        if candidate == boundary:
-            break
 
 
 def main():
@@ -104,18 +110,21 @@ def main():
     parser.add_argument("mode", choices=("system", "user"))
     source.source_arguments(parser)
     parser.add_argument("--prefix", type=Path, help="absolute installation prefix (default: /usr or ~/.local)")
-    parser.add_argument("--destdir", type=Path, help="write a staged installation to a NEW directory; do not install or use sudo")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--uninstall", action="store_true", help="remove the files owned by this manual installation")
+    action.add_argument("--destdir", type=Path, help="write a staged installation to a NEW directory; do not install or use sudo")
     parser.add_argument("--jobs", type=int, default=min(os.cpu_count() or 1, 8))
     parser.add_argument("--cmake-arg", action="append", default=[], help="additional -D option; use --cmake-arg=-DNAME=VALUE")
     args = parser.parse_args()
-    source.require(os.geteuid() != 0, "Run the installer as a regular user; only the final system file copy uses sudo.")
+    source.require(os.geteuid() != 0, "Run the installer as a regular user; only system installation operations use sudo.")
     source.require(args.jobs > 0 and args.jobs <= 1024, "--jobs must be between 1 and 1024.")
     source.require(not args.archive or args.lock, "--archive requires --lock.")
-    prefix = args.prefix or (Path("/usr") if args.mode == "system" else Path.home() / ".local")
-    source.require(prefix.is_absolute() and ".." not in prefix.parts and prefix != Path("/"), "Use an absolute, non-root prefix without '..'.")
-    prefix = prefix.resolve()
+    prefix = args.prefix or (Path("/usr") if args.mode == "system" else Path.home().resolve() / ".local")
+    source.require(prefix.anchor == "/" and len(prefix.parts) > 1 and ".." not in prefix.parts, "Use an absolute, non-root prefix without '..'.")
     if args.destdir:
         target = args.destdir.absolute()
+        source.require(".." not in target.parts, "--destdir must not contain '..'.")
+        check_directories(target.parent, os.geteuid())
         source.require(not target.exists() and not target.is_symlink(), "--destdir must name a new directory.")
     for option in args.cmake_arg:
         source.require(option.startswith("-D") and "=" in option, "--cmake-arg accepts only -DNAME=VALUE options.")
@@ -124,6 +133,14 @@ def main():
                                    "PACKAGE_SCRIPT", "PACKAGE_PLASMOID"} and not key.startswith("KDE_INSTALL_"),
                        f"{key} is controlled by the installer/source lock.")
     if not args.destdir:
+        installer = ManualInstall(prefix, args.mode == "system", allowed_file)
+        if args.uninstall:
+            if installer.uninstall():
+                print(f"Removed the manual Windows2Tray installation from {prefix}.")
+            else:
+                print(f"No manual installation receipt at {installer.receipt}. Existing files were left in place.")
+            return
+        installer.recover_before_build()
         warn_legacy_installations(prefix)
     with tempfile.TemporaryDirectory(prefix="windows2tray-install-", dir="/tmp") as directory:
         work = Path(directory)
@@ -141,11 +158,12 @@ def main():
         subprocess.run(["cmake", "--build", str(build), "--parallel", str(args.jobs)], check=True)
         environment = dict(os.environ, DESTDIR=str(stage), CMAKE_INSTALL_MODE="COPY")
         subprocess.run(["cmake", "--install", str(build)], env=environment, check=True)
-        files = staged_files(stage, prefix, data)
+        files = staged_files(stage, prefix, data, root)
         if args.destdir:
             target = args.destdir.absolute()
             source.require(not target.exists() and not target.is_symlink(), "--destdir must name a new directory.")
-            target.mkdir(parents=True)
+            check_directories(target.parent, os.geteuid(), lambda path: path.mkdir(mode=0o755, exist_ok=True))
+            target.mkdir(mode=0o700)
             try:
                 for path, destination in files:
                     output = target / destination.relative_to("/")
@@ -157,14 +175,7 @@ def main():
                 raise
             print(f"Staged installation: {target}; no system/user files were installed.")
         else:
-            # Build scripts never run as root. Feed bytes from unprivileged reads to install(1),
-            # so privileged copying cannot follow a replaced source path to a private system file.
-            for _, destination in files:
-                check_destination(destination, prefix)
-            command = ["sudo", "install"] if args.mode == "system" else ["install"]
-            for path, destination in files:
-                mode = "0755" if path.stat().st_mode & 0o111 else "0644"
-                subprocess.run([*command, "-D", "-m", mode, "/dev/stdin", str(destination)], input=path.read_bytes(), check=True)
+            installer.update(files)
             print(f"Installed version {data['version']} to {prefix}. Start a new Plasma session before live checks.")
         if args.mode == "user" or args.prefix:
             qml_root = next(destination.parents[4] for _, destination in files

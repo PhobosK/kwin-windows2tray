@@ -4,7 +4,7 @@ EAPI=8
 
 inherit cmake multilib xdg-utils
 
-DESCRIPTION="Minimize application windows to the tray in KDE Plasma 6 (KWin Windows2Tray)"
+DESCRIPTION="Hide and restore windows using the KDE Plasma 6 system tray"
 HOMEPAGE="https://github.com/PhobosK/kwin-windows2tray"
 SRC_URI="${HOMEPAGE}/releases/download/v${PV}/kwin-windows2tray-${PV}.tar.gz"
 S="${WORKDIR}/kwin-windows2tray-${PV}"

@@ -10,7 +10,7 @@ Name:           kwin6-script-windows2tray
 Version:        %{release_version}
 # Bump Release when packaging another commit at the same version.
 Release:        0.phobosk
-Summary:        KDE Plasma 6 KWin script to minimize windows to the system tray
+Summary:        Hide and restore windows using the KDE Plasma 6 system tray
 License:        GPL-3.0-only
 Group:          System/GUI/KDE
 URL:            https://github.com/PhobosK/kwin-windows2tray
@@ -49,9 +49,12 @@ Requires:       kwin6 >= 6.0.0
 Requires:       plasma6-workspace >= 6.0.0
 
 %description
-Windows2Tray is a KWin script with a native tray plugin and configuration
-module for KDE Plasma 6. Developed and maintained by PhobosK, based on
-Luis Bocanegra's KWin Minimize2Tray.
+KWin Windows2Tray gives application windows their own tray icons.
+Use rules to automate startup and minimization, or assign a shortcut
+to hide matching windows when closing them. The package includes the
+KWin script, native tray plugin, settings module and KHelpCenter manual.
+
+Maintained by PhobosK, based on KWin Minimize2Tray by Luis Bocanegra.
 
 %prep
 %if 0%{?commit:1}
@@ -82,9 +85,13 @@ Luis Bocanegra's KWin Minimize2Tray.
 %{_libdir}/qt6/plugins/kwin/effects/configs/kcm_windows2tray.so
 
 %changelog
-* Tue Nov 17 2026 PhobosK <phobosk@fastmail.fm> - 4.0.0-1
-- Rename to KWin Windows2Tray with automatic legacy configuration import.
-- Introduce the new identities, launcher and fork-only release packaging.
+* Tue Nov 17 2026 PhobosK <phobosk@fastmail.fm> - 4.0.0-0.phobosk
+- Rename to KWin Windows2Tray with new script and package IDs, a launcher
+  and automatic migration when no Windows2Tray configuration exists.
+- Improve window and tray lifecycle handling, rule recovery and safe
+  session shutdown. Preserve saved settings for unavailable features.
+- Add recoverable manual installs and verify release source and payloads.
+- Rewrite the README, KHelpCenter handbook and contributor guide.
 
 * Sun Nov 15 2026 PhobosK <PhobosK@users.noreply.github.com> - 3.1.0-1
 - Restore tray Quit and safe logout handling with a matching KWin adapter.

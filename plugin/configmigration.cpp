@@ -5,11 +5,11 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLockFile>
 #include <QStandardPaths>
-#include <QUrl>
 
 namespace Windows2Tray {
 namespace {
@@ -49,72 +49,86 @@ bool copyMissing(const KConfigGroup &source, KConfigGroup &target) {
 }
 } // namespace
 
-LegacyInstallation legacyInstallation() {
+bool tryConfigLock(QLockFile &lock, QString &busyLock) {
+    if (lock.tryLock(0))
+        return true;
+    if (lock.error() == QLockFile::LockFailedError)
+        busyLock = lock.fileName();
+    return false;
+}
+
+LegacyInstallation legacyInstallation(QString *entryPoint) {
     const auto path = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
                                              QStringLiteral("kwin/scripts/") + QString::fromLatin1(LegacyScriptId) +
                                                  QStringLiteral("/metadata.json"));
     if (path.isEmpty())
         return LegacyInstallation::None;
+    const QFileInfo metadata(path);
     QFile file(path);
-    if (!file.open(QIODevice::ReadOnly) || file.size() > 65536)
+    if (!metadata.isFile() || metadata.isSymLink() || !file.open(QIODevice::ReadOnly) || file.size() > 65536)
         return LegacyInstallation::Unknown;
     const auto contents = file.read(65537);
-    if (contents.size() > 65536)
+    if (contents.size() > 65536 || file.error() != QFileDevice::NoError)
         return LegacyInstallation::Unknown;
     const auto plugin = QJsonDocument::fromJson(contents).object().value(QStringLiteral("KPlugin")).toObject();
     if (plugin.value(QStringLiteral("Id")) != QJsonValue(QString::fromLatin1(LegacyScriptId)))
         return LegacyInstallation::Unknown;
-    auto website = QUrl(plugin.value(QStringLiteral("Website")).toString());
-    QString repository = website.path();
-    if (repository.endsWith(QLatin1Char('/')))
-        repository.chop(1);
-    if (website.scheme() != QLatin1String("https") || website.host() != QLatin1String("github.com"))
-        return LegacyInstallation::Unknown;
-    if (repository == QLatin1String("/PhobosK/kwin-minimize2tray") ||
-        repository == QLatin1String("/PhobosK/kwin-windows2tray"))
+    auto website = plugin.value(QStringLiteral("Website")).toString();
+    if (website.endsWith(QLatin1Char('/')))
+        website.chop(1);
+    if (website == QLatin1String("https://github.com/PhobosK/kwin-minimize2tray") ||
+        website == QLatin1String("https://github.com/PhobosK/kwin-windows2tray")) {
+        if (entryPoint)
+            *entryPoint = metadata.dir().absoluteFilePath(QStringLiteral("contents/ui/main.qml"));
         return LegacyInstallation::PhobosK;
-    if (repository == QLatin1String("/luisbocanegra/kwin-minimize2tray"))
+    }
+    if (website == QLatin1String("https://github.com/luisbocanegra/kwin-minimize2tray"))
         return LegacyInstallation::Upstream;
     return LegacyInstallation::Unknown;
 }
 
-bool migrateConfiguration(KConfig &config, QString &error) {
+MigrationResult migrateConfiguration(KConfig &config, QString &error, QString &busyLock) {
     error.clear();
     KConfigGroup target(&config, ConfigGroup);
     KConfigGroup legacy(&config, LegacyConfigGroup);
     // Root settings always win, including an empty rules list. UI-only groups may be incomplete.
     if (!target.keyList().isEmpty() || !legacy.exists())
-        return true;
+        return MigrationResult::Current;
     QDir().mkpath(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation));
     QLockFile lock(configLockPath()), oldLock(legacyLockPath());
-    if (!lock.tryLock(0) || !oldLock.tryLock(0)) {
+    const bool locked = tryConfigLock(lock, busyLock) && tryConfigLock(oldLock, busyLock);
+    if (!locked && !busyLock.isEmpty()) {
         error = QCoreApplication::translate(
             "Windows2Tray", "Another configuration window is saving. Automatic import will retry later.");
-        return false;
+        return MigrationResult::Failed;
     }
     config.reparseConfiguration();
     if (!target.keyList().isEmpty() || !legacy.exists())
-        return true;
+        return MigrationResult::Current;
     int entries = 0;
     qsizetype bytes = 0;
-    QVariantList checked;
     if (!copyable(legacy, entries, bytes)) {
         error = QCoreApplication::translate(
             "Windows2Tray", "The previous configuration exceeds the automatic import limits. It was not changed.");
-        return false;
+        return MigrationResult::Failed;
     }
-    if (legacy.hasKey("rules") && !decodeRules(legacy.readEntry("rules", QString()), checked, error))
-        return false;
+    if (!readStoredRules(legacy, error))
+        return MigrationResult::Failed;
     KConfigGroup plugins(&config, "Plugins");
     const QString enabledKey = QString::fromLatin1(ScriptId) + QStringLiteral("Enabled");
     const QString previousKey = QString::fromLatin1(LegacyScriptId) + QStringLiteral("Enabled");
     const bool copyEnabled = legacyInstallation() == LegacyInstallation::PhobosK && !plugins.hasKey(enabledKey) &&
                              plugins.hasKey(previousKey);
+    if (!locked) {
+        error = QCoreApplication::translate(
+            "Windows2Tray", "Automatic import could not be saved. The previous configuration was not changed.");
+        return MigrationResult::UseReadOnlyLegacy;
+    }
     if (!config.isConfigWritable(false) || target.isImmutable() ||
         (copyEnabled && plugins.isEntryImmutable(enabledKey))) {
         error = QCoreApplication::translate(
             "Windows2Tray", "The new configuration is read-only. The previous configuration was not changed.");
-        return false;
+        return MigrationResult::UseReadOnlyLegacy;
     }
     if (!target.exists()) {
         legacy.copyTo(&target); // Includes UI preferences and previous schema backups.
@@ -123,7 +137,7 @@ bool migrateConfiguration(KConfig &config, QString &error) {
         config.reparseConfiguration();
         error = QCoreApplication::translate(
             "Windows2Tray", "The new configuration is read-only. The previous configuration was not changed.");
-        return false;
+        return MigrationResult::UseReadOnlyLegacy;
     }
     target.writeEntry("identityMigrationSource", QString::fromLatin1(LegacyScriptId));
     if (copyEnabled)
@@ -133,28 +147,32 @@ bool migrateConfiguration(KConfig &config, QString &error) {
         config.reparseConfiguration();
         error = QCoreApplication::translate(
             "Windows2Tray", "Automatic import could not be saved. The previous configuration was not changed.");
-        return false;
+        return MigrationResult::UseReadOnlyLegacy;
     }
-    return true;
+    return MigrationResult::Current;
 }
 
-bool retireLegacyConfiguration(KConfig &config, QString &error) {
+bool retireLegacyConfiguration(KConfig &config, const QString &expectedEntryPoint, QString &error, QString &busyLock) {
     error.clear();
-    if (legacyInstallation() != LegacyInstallation::PhobosK)
-        return true;
     KConfigGroup plugins(&config, "Plugins");
     const QString key = QString::fromLatin1(LegacyScriptId) + QStringLiteral("Enabled");
     if (!plugins.readEntry(key, false))
         return true;
     QLockFile lock(configLockPath()), oldLock(legacyLockPath());
-    if (!lock.tryLock(0) || !oldLock.tryLock(0)) {
-        error = QCoreApplication::translate(
-            "Windows2Tray", "Another configuration window is saving. The previous script could not be disabled.");
+    if (!tryConfigLock(lock, busyLock) || !tryConfigLock(oldLock, busyLock)) {
+        error = busyLock.isEmpty()
+            ? QCoreApplication::translate("Windows2Tray", "Disabling the previous script could not be saved. KWin Windows2Tray will stay inactive.")
+            : QCoreApplication::translate("Windows2Tray", "Another configuration window is saving. The previous script could not be disabled.");
         return false;
     }
     config.reparseConfiguration();
     if (!plugins.readEntry(key, false))
         return true;
+    QString entryPoint;
+    if (legacyInstallation(&entryPoint) != LegacyInstallation::PhobosK || entryPoint != expectedEntryPoint) {
+        error = QCoreApplication::translate("Windows2Tray", "The previous installation changed. Check it in KWin Scripts.");
+        return false;
+    }
     if (!config.isConfigWritable(false) || plugins.isEntryImmutable(key)) {
         error = QCoreApplication::translate(
             "Windows2Tray", "The previous script is locked on. Disable it before starting KWin Windows2Tray.");

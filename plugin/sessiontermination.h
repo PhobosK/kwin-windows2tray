@@ -1,18 +1,22 @@
 #pragma once
 
+#include <QMetaProperty>
 #include <QObject>
 #include <QPointer>
+#include <QTimer>
 #include <QVariantList>
 
 class SessionProcess;
 
-// Watches KWin's in-process session state, not a guessed logind or unload event.
+// Observe a transition on KWin's current in-process session state property.
 class SessionTermination : public QObject {
     Q_OBJECT
   public:
-    explicit SessionTermination(QObject *source, QObject *notifications, QObject *parent = nullptr);
-    bool available() const { return m_property >= 0; }
-    bool closing() const;
+    explicit SessionTermination(QObject *parent = nullptr);
+    static bool supported();
+    void observe(bool enabled);
+    bool observing() const { return !m_source.isNull(); }
+    bool canTerminate() const;
     void terminate(const QVariantList &windows, const QVariantList &rules, const SessionProcess &process);
 
   signals:
@@ -22,14 +26,16 @@ class SessionTermination : public QObject {
     void stateChanged();
 
   private:
-    bool setSource(QObject *source);
+    enum class State { Unknown, NotQuitting, Quitting };
+    State currentState() const;
     QPointer<QObject> m_source;
-    QPointer<QObject> m_notifications;
-    int m_property = -1;
-    int m_quitting = -1;
+    QMetaProperty m_property;
+    QMetaObject::Connection m_stateConnection;
+    QTimer m_dispatch;
+    State m_lastState = State::Unknown;
     quint64 m_generation = 0;
-    bool m_wasClosing = false;
-    bool m_handled = false;
+    bool m_delivering = false;
 };
 
+bool kernelSupportsProcessIdentity();
 QString sessionProcessPluginPath();

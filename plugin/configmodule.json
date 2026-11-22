@@ -2,7 +2,7 @@
     "X-DocPath": "kwin-windows2tray/index.html",
     "KPlugin": {
         "Name": "KWin Windows2Tray",
-        "Description": "Configure window rules and tray icons",
+        "Description": "Configure window rules and tray automation for KDE Plasma",
         "Icon": "io.github.phobosk.Windows2Tray",
         "License": "GPLv3",
         "Website": "https://github.com/PhobosK/kwin-windows2tray",
@@ -24,6 +24,6 @@
             }
         ],
         "Name[bg]": "KWin Windows2Tray",
-        "Description[bg]": "Настройване на правила за прозорци и икони в системната област"
+        "Description[bg]": "Настройване на правила за прозорци и автоматизация на системната област в KDE Plasma"
     }
 }
