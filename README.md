@@ -64,7 +64,11 @@ Windows2Tray copies the old configuration when it first starts or opens its sett
 2. Focus an ordinary application window and press **Meta+Ctrl+Page Down**. Click its new tray icon to bring the window back.
 3. For a window you want to handle automatically, right-click a managed icon and choose **Add tray rule…**. Pick the target window. A new rule is saved immediately and hides the window. Choose **Review rule…** to adjust it.
 
-Open **Configure…** from a tray icon, use the settings button in **KWin Scripts**, or launch **KWin Windows2Tray** from the application menu. Choose **Help** in settings to open the KHelpCenter handbook. It covers rule examples, shortcuts, backups and troubleshooting. The [configuration workflow image](screenshots/config-workflow.png) shows the layout before the Windows2Tray rename.
+Open **Configure…** from a tray icon, use the settings button in **KWin Scripts**, or launch **KWin Windows2Tray** from the application menu.
+
+![Windows2Tray configuration workflow showing the window rules list, rule editor, tray and badge settings, and advanced options](screenshots/config-workflow.png)
+
+Choose **Help** in settings to open the KHelpCenter handbook. It covers rule examples, shortcuts, backups and troubleshooting.
 
 For build options, staging, packaging and translations, see [Contributing](CONTRIBUTING.md). Report problems in [Windows2Tray issues](https://github.com/PhobosK/kwin-windows2tray/issues).
 
